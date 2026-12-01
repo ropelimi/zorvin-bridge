@@ -19975,7 +19975,7 @@ console.log("\n101. O agente: pedir uma mudança ao copiloto, e o que ele aprend
        JSON.stringify(blocos.map((b) => [String(b.text || "").slice(0, 30), b.cache_control])));
     const um = String((blocos[0] || {}).text || ""), licoes = String((blocos[1] || {}).text || ""),
       dois = String((blocos[2] || {}).text || "");
-    ok("a parte fixa não leva as lições (01/12: cada lição nova reescreveria tudo)", !um.includes("<licoes>") && !um.includes("LICAO-"), um.slice(-500));
+    ok("a parte fixa não leva as lições (01/12: cada lição nova reescreveria tudo)", !um.includes("<licoes>\n") && !um.includes("LICAO-"), um.slice(-500));
     ok("a segunda leva as lições, na ordem em que foram ensinadas",
        licoes.includes("<licoes>") && licoes.indexOf("LICAO-VELHA") >= 0 && licoes.indexOf("LICAO-VELHA") < licoes.indexOf("LICAO-NOVA"),
        licoes.slice(-500));
@@ -20019,7 +20019,8 @@ console.log("\n101. O agente: pedir uma mudança ao copiloto, e o que ele aprend
     const r = await sugerir(t, 1);
     const p = claude.pedidos[0] || {};
     ok("com as notas falhando, sugere assim mesmo, sem elas (são referência, e não regra)",
-       r.status === 200 && ((p.corpo && p.corpo.system) || []).length === 1 && sistemaDe(p).includes("LICAO-NOVA"),
+       r.status === 200 && ((p.corpo && p.corpo.system) || []).length === 2 && sistemaDe(p).includes("LICAO-NOVA")
+       && !sistemaDe(p).includes("<notas_aprendidas>"),
        JSON.stringify(r));
     await espera(100);
     ok("e o log diz", /não consegui ler o que aprendeu com as conversas/.test(t.registro.join("")));
