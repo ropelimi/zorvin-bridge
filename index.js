@@ -10105,13 +10105,15 @@ function sistemaDoCopiloto(manual, rapidas, licoes = [], regras = COPILOTO_REGRA
     partes.push('O JEITO DE ESCREVER DA EQUIPE — as mensagens rápidas que ela já usa. Elas mostram o tom '
       + `e as respostas de sempre:\n<mensagens_rapidas>\n${lista}\n</mensagens_rapidas>`);
   }
-  // AS LIÇÕES (050) ficam nesta parte, a que vale para o escritório inteiro:
-  // mudam só quando alguém ensina, e o cache serve todo o resto do dia.
-  if (licoes.length) {
-    partes.push('AS LIÇÕES DA EQUIPE — correções que a equipe já fez nas suas sugestões. Siga sempre:\n'
-      + `<licoes>\n${licoes.map((t) => `- ${t}`).join('\n')}\n</licoes>`);
-  }
-  return partes.join('\n\n');
+  // AS LIÇÕES (050) EM UMA PARTE PRÓPRIA (01/12), depois da parte fixa. Medido
+  // no registro do gasto: a equipe ensina umas três lições por dia, e com as
+  // lições dentro da parte fixa cada lição nova obrigava a escrever de novo no
+  // cache as regras, o manual e as rápidas (uns 15 mil tokens), em cada rota.
+  // Separadas, a lição nova reescreve só ela e o que vem depois.
+  const fixa = partes.join('\n\n');
+  if (!licoes.length) return [fixa];
+  return [fixa, 'AS LIÇÕES DA EQUIPE — correções que a equipe já fez nas suas sugestões. Siga sempre:\n'
+    + `<licoes>\n${licoes.map((t) => `- ${t}`).join('\n')}\n</licoes>`];
 }
 
 /** O que a ponte aprendeu lendo as conversas (050), num bloco À PARTE do
@@ -10678,13 +10680,23 @@ function anotarUsoDaIa({ rota, modelo, uso, ms, status }) {
 // também leu o que guardou. O ajuste, não: ele é pouco usado, não lê o que a
 // sugestão guarda (a parte fixa dele é outra), e em 13/11 escreveu cinco vezes
 // sem ler nenhuma, ficando de US$ 0,050 para 0,079 por chamada.
-const ROTAS_COM_CACHE_DE_UMA_HORA = new Set(['sugerir', 'noite']);
+//
+// E AS OUTRAS ROTAS DO SONNET TAMBÉM (01/12). Medido de 24/11 a 01/12: das US$ 46
+// da semana, US$ 21 foram escrever no cache, e US$ 1,60 ler dele. O "responder
+// quem espera" chama de 9 em 9 minutos em média, e o de 5 minutos vencia antes
+// da chamada seguinte; o "dia", o "Pedir uma mudança" e o "Melhorar o texto"
+// vêm, na maioria, dentro de uma hora da chamada anterior da mesma rota. Com as
+// lições numa parte própria (sistemaDoCopiloto), o que muda no dia reescreve
+// pouco.
+const ROTAS_COM_CACHE_DE_UMA_HORA = new Set(['sugerir', 'noite', 'responde', 'dia', 'ajustar', 'melhorar']);
 
 async function pedirAoClaude(sistema, pedido, extra = {}, { prazoMs = 45000, modelo = COPILOTO_MODELO, rota = 'outra', ferramentas = null } = {}) {
   // O SISTEMA EM PARTES (05/11), cada uma marcada para o cache: a primeira é a
   // mesma para o escritório inteiro, a segunda (o que o copiloto aprendeu num
   // telefone) muda de um telefone para outro. Um texto só continua valendo.
-  const partes = (Array.isArray(sistema) ? sistema : [sistema])
+  // O sistema do copiloto já vem em duas partes (a fixa e as lições, 01/12),
+  // e entra aqui achatado: cada parte com a sua marca de cache.
+  const partes = (Array.isArray(sistema) ? sistema : [sistema]).flat()
     .filter((x) => String(x || '').trim()).slice(0, 4);
   // A CONVERSA COM A IA, que cresce quando a pesquisa na internet (19/11) para
   // no meio: a Anthropic devolve `pause_turn`, e o pedido vai de novo com a
@@ -14977,8 +14989,12 @@ async function lerParaAFaxina(item) {
     '<conversa>', ...linhas, '</conversa>', '',
     'Esta conversa ainda pede uma resposta da equipe?',
   ].join('\n');
+  // NO HAIKU (01/12), como os outros bastidores: é escolher uma de três
+  // respostas, com "na dúvida, pendente". No Sonnet custava uns US$ 4 por
+  // semana, e nada do que ela escreve vai ao cliente.
   const r = await pedirAoClaude(FAXINA_REGRAS, pedido,
-    { max_tokens: 2048, output_config: { effort: 'low', format: formatoDaFaxina() } }, { rota: 'faxina' });
+    { max_tokens: 2048, output_config: { effort: 'low', format: formatoDaFaxina() } },
+    { rota: 'faxina', modelo: QUAZAR_MODELO_BASTIDORES });
   if (r.status === 429) {
     return { desfecho: 'pausa', esperarMs: Math.min(Math.max(r.esperarS || 60, 30), 600) * 1000, motivo: 'limite de uso da Anthropic' };
   }
