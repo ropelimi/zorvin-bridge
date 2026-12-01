@@ -6202,6 +6202,52 @@ uma a uma (e a cópia sem sabotagem passou inteira): sem o cache de 1 hora
 hora; cada uma das três rotas fora da lista; e a duração escrita errada
 (`60m`).
 
+#### O cache que se reescrevia, e a faxina no Haiku (01/12)
+
+Aviso da Anthropic ao Rodrigo: *"O cache de prompt pode fazer você economizar
+até US$ 84 por mês. Sua taxa de acerto de cache foi de 62% nos últimos 7
+dias."* E o pedido dele: *"Veja se consegue fazer algo para eu economizar, pois
+o custo está muito alto para eu manter."*
+
+**Medido no registro (`zorvin_uso_da_ia`), de 24/11 a 01/12:** US$ 45,82 na
+semana (o "responder quem espera", de 25/11, mais que dobrou a conta). Por rota:
+responde 17,64; sugerir 10,35; noite 6,82; faxina 4,04; ajustar 3,20; dia 1,69;
+melhorar 1,38. E por tipo: **US$ 21 foram ESCREVER no cache, e US$ 1,60
+LER dele**. O resto é a entrada sem cache (a conversa, o caso, os arquivos, que
+mudam a cada chamada) e a saída.
+
+Duas causas, as duas daqui:
+
+- **as lições dentro da parte fixa**: a equipe ensina umas três lições por dia
+  (23 na semana), e cada uma obrigava cada rota a escrever de novo no cache as
+  regras, o manual e as rápidas (uns 15 mil tokens). Hoje `sistemaDoCopiloto`
+  devolve duas partes, a fixa e as lições, e o sistema vai em três (com as
+  notas): a lição nova reescreve só ela e as notas;
+- **o cache de 5 minutos nas rotas que chamam de tempo em tempo**: o "responder
+  quem espera" chama de 9 em 9 minutos em média, e das 458 chamadas da semana
+  172 escreveram; o "dia", o "Pedir uma mudança" e o "Melhorar o texto" vêm, na
+  maioria, dentro de uma hora da chamada anterior da mesma rota. Hoje as seis
+  rotas do Sonnet que leem o sistema do Quazar usam o de 1 hora
+  (`ROTAS_COM_CACHE_DE_UMA_HORA`). O resumo continua no de 5 (seis por semana).
+
+**E a faxina foi para o Haiku** (`QUAZAR_MODELO_BASTIDORES`): é escolher uma
+de três respostas, com "na dúvida, pendente", e nada vai ao cliente. No Sonnet
+eram US$ 4 por semana.
+
+**O que fica de fora, e é decisão do Rodrigo:** o modelo das rotas que escrevem
+ao cliente (responde, noite, dia e a sugestão) continua o Sonnet. O Haiku custa
+um vigésimo, e a troca é de qualidade, sem prova que a meça.
+
+**Como conferir depois de publicar:** `select zorvin_gasto_da_ia(7);` — nas
+rotas `responde`, `dia`, `ajustar` e `melhorar`, a escrita vai para
+`cache_escrita_1h` e a `cache_lida` cresce; a `faxina` aparece no Haiku. Se a
+leitura não crescer numa rota, o de 1 hora está gastando mais do que poupa
+nela, e o certo é voltá-la ao de 5 minutos.
+
+Prova: as seções 101b (três partes, as lições fora da parte fixa), 115c e 130
+(o "Pedir uma mudança" e o "Melhorar o texto" com 1 hora, **invertidas**) e
+133b (a faxina no Haiku).
+
 ## Aguardando, em aberto e finalizados (script 028, 19/10)
 
 Pedido do Rodrigo: o que o DataCrazy faz nas conversas, *"para facilitar a

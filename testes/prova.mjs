@@ -19968,16 +19968,20 @@ console.log("\n101. O agente: pedir uma mudança ao copiloto, e o que ele aprend
     ok("101b a sugestão sai", r.status === 200 && r.corpo.ok === true, JSON.stringify(r));
     const p = claude.pedidos[0] || {};
     const blocos = (p.corpo && p.corpo.system) || [];
-    ok("o sistema vai em duas partes, as duas marcadas para o cache",
-       blocos.length === 2 && blocos.every((b) => b.cache_control && b.cache_control.type === "ephemeral"),
+    // TRÊS PARTES desde 01/12: a fixa (as regras, o manual e as rápidas), as
+    // lições e as notas. A lição nova reescreve no cache só ela e as notas.
+    ok("o sistema vai em três partes, as três marcadas para o cache",
+       blocos.length === 3 && blocos.every((b) => b.cache_control && b.cache_control.type === "ephemeral"),
        JSON.stringify(blocos.map((b) => [String(b.text || "").slice(0, 30), b.cache_control])));
-    const um = String((blocos[0] || {}).text || ""), dois = String((blocos[1] || {}).text || "");
-    ok("a primeira leva as lições, na ordem em que foram ensinadas",
-       um.includes("<licoes>") && um.indexOf("LICAO-VELHA") >= 0 && um.indexOf("LICAO-VELHA") < um.indexOf("LICAO-NOVA"),
-       um.slice(-500));
-    ok("e quem escreveu uma lição não fecha o bloco por escrito", (um.match(/<\/licoes>/g) || []).length === 1, um.slice(-500));
+    const um = String((blocos[0] || {}).text || ""), licoes = String((blocos[1] || {}).text || ""),
+      dois = String((blocos[2] || {}).text || "");
+    ok("a parte fixa não leva as lições (01/12: cada lição nova reescreveria tudo)", !um.includes("<licoes>\n") && !um.includes("LICAO-"), um.slice(-500));
+    ok("a segunda leva as lições, na ordem em que foram ensinadas",
+       licoes.includes("<licoes>") && licoes.indexOf("LICAO-VELHA") >= 0 && licoes.indexOf("LICAO-VELHA") < licoes.indexOf("LICAO-NOVA"),
+       licoes.slice(-500));
+    ok("e quem escreveu uma lição não fecha o bloco por escrito", (licoes.match(/<\/licoes>/g) || []).length === 1, licoes.slice(-500));
     ok("as regras dizem que as lições valem mais do que o manual", /As lições .*valem mais do que o manual/.test(um));
-    ok("a segunda leva as notas do departamento e do telefone desta conversa, nessa ordem",
+    ok("a terceira leva as notas do departamento e do telefone desta conversa, nessa ordem",
        dois.includes("<notas_aprendidas>") && dois.indexOf("NOTAS-DO-DEPARTAMENTO") >= 0
        && dois.indexOf("NOTAS-DO-DEPARTAMENTO") < dois.indexOf("NOTAS-DO-TELEFONE"), dois);
     ok("e não as de outro telefone nem de outro departamento", !JSON.stringify(p.corpo || {}).includes("NOTAS-DE-OUTRO"));
@@ -20015,8 +20019,9 @@ console.log("\n101. O agente: pedir uma mudança ao copiloto, e o que ele aprend
     const r = await sugerir(t, 1);
     const p = claude.pedidos[0] || {};
     ok("com as notas falhando, sugere assim mesmo, sem elas (são referência, e não regra)",
-       r.status === 200 && ((p.corpo && p.corpo.system) || []).length === 1 && sistemaDe(p).includes("LICAO-NOVA"),
-       JSON.stringify(r));
+       r.status === 200 && ((p.corpo && p.corpo.system) || []).length === 2 && sistemaDe(p).includes("LICAO-NOVA")
+       && !sistemaDe(p).includes("<notas_aprendidas>\n"),
+       JSON.stringify([r.status, ((p.corpo && p.corpo.system) || []).map((x) => String(x.text || "").slice(0, 40))]));
     await espera(100);
     ok("e o log diz", /não consegui ler o que aprendeu com as conversas/.test(t.registro.join("")));
     await t.parar(); await claude.parar();
@@ -23746,9 +23751,10 @@ console.log("\n115. O gasto do Quazar — os bastidores no Haiku e o gasto de ca
     const a = await post(t, "/copiloto/ajustar", { conversa_id: "c1", sugestao: "Oi", pedido: "mais curto" });
     const pa = claude.pedidos[claude.pedidos.length - 1] || {};
     ok("115c o \"Pedir uma mudança\" vai ao COPILOTO_MODELO", a.status === 200 && pa.model === "claude-sonnet-5-5", JSON.stringify([a.status, pa.model]));
-    // VOLTOU AO DE 5 MINUTOS (16/11): medido de 11 a 13/11, ele é pouco usado e
-    // não lê o que a sugestão guarda; com 1 hora, só pagava mais pela escrita.
-    ok("e no cache de 5 minutos (16/11: com 1 hora ele só pagava mais pela escrita)", todasCom(pa, "5m"), JSON.stringify(duracoes(pa)));
+    // DE VOLTA A 1 HORA (01/12): com as lições numa parte própria, a lição que
+    // ele ensina reescreve só ela, e a maioria das chamadas vem dentro de uma
+    // hora da anterior (medido de 24/11 a 01/12).
+    ok("e no cache de 1 hora (01/12)", todasCom(pa, "1h"), JSON.stringify(duracoes(pa)));
     const s = await post(t, "/copiloto/resumir", { conversa_id: "c1" });
     const ps = claude.pedidos[claude.pedidos.length - 1] || {};
     ok("o resumo também", s.status === 200 && ps.model === "claude-sonnet-5-5", JSON.stringify([s.status, ps.model, s.corpo]));
@@ -26533,8 +26539,8 @@ console.log("\n130. O Quazar melhora o texto — a ponte");
     ok("e a conversa vai junto", /<conversa>/.test(usuario) && usuario.includes("Mandei o documento ontem"));
     ok("o sistema é o do Quazar: as regras, o manual e as lições", /MANUAL DO ESCRITORIO/.test(sistema)
        && /Nunca passar o telefone do advogado/.test(sistema) && /A EQUIPE É O MODELO/.test(sistema), sistema.slice(0, 200));
-    ok("com o cache de 5 minutos (o do Pedir uma mudança), e não o de 1 hora",
-       (pedido.system || []).length > 0 && (pedido.system || []).every((x) => x.cache_control && x.cache_control.type === "ephemeral" && !x.cache_control.ttl),
+    ok("com o cache de 1 hora, como o Pedir uma mudança (01/12)",
+       (pedido.system || []).length > 0 && (pedido.system || []).every((x) => x.cache_control && x.cache_control.type === "ephemeral" && x.cache_control.ttl === "1h"),
        JSON.stringify((pedido.system || []).map((x) => x.cache_control)));
     ok("com o teto e o esforço da sugestão, e sem ferramenta de pesquisa", pedido.max_tokens === 8000
        && pedido.output_config && pedido.output_config.effort === "medium" && !pedido.tools, JSON.stringify([pedido.max_tokens, pedido.output_config, pedido.tools]));
@@ -27189,6 +27195,8 @@ console.log("\n133. A faxina do Quazar — a rodada da ponte");
     ok("as regras: na dúvida, pendente; o aviso automático não é a equipe respondendo",
        /NA DÚVIDA, pendente/.test(sistemaDe(p0)) && /Mensagem automática do escritório/.test(sistemaDe(p0)), sistemaDe(p0).slice(0, 300));
     ok("o gasto é anotado com a rota da faxina", (t.sb.dados.zorvin_uso_da_ia || []).some((u) => u.rota === "faxina"));
+    ok("e a faxina lê no Haiku, o modelo dos bastidores (01/12)", claude.pedidos.length > 0
+       && claude.pedidos.every((p) => p.model === "claude-haiku-5-5"), JSON.stringify(claude.pedidos.map((p) => p.model)));
     const log = t.registro.join("");
     await esperaAte(() => /4 lida\(s\) pelo Quazar/.test(t.registro.join("")), 3000);
     ok("o log conta as decisões e a retomada, só com números",
