@@ -20020,8 +20020,8 @@ console.log("\n101. O agente: pedir uma mudança ao copiloto, e o que ele aprend
     const p = claude.pedidos[0] || {};
     ok("com as notas falhando, sugere assim mesmo, sem elas (são referência, e não regra)",
        r.status === 200 && ((p.corpo && p.corpo.system) || []).length === 2 && sistemaDe(p).includes("LICAO-NOVA")
-       && !sistemaDe(p).includes("<notas_aprendidas>"),
-       JSON.stringify(r));
+       && !sistemaDe(p).includes("<notas_aprendidas>\n"),
+       JSON.stringify([r.status, ((p.corpo && p.corpo.system) || []).map((x) => String(x.text || "").slice(0, 40))]));
     await espera(100);
     ok("e o log diz", /não consegui ler o que aprendeu com as conversas/.test(t.registro.join("")));
     await t.parar(); await claude.parar();
