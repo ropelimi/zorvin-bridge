@@ -5230,6 +5230,34 @@ cena 138d pegou a prova, e não o script: a tarefa da OS nova foi para a outra
 conversa do mesmo cliente, a que espera há mais tempo, e a prova a procurava
 na primeira.
 
+### As tarefas do Zorvin saem (script 081, 02/12)
+
+Pedido do Rodrigo: *"Essas tarefas eu prefiro que sejam zeradas todas as que
+existem atualmente, e que elas de alguma forma sejam vinculadas às tarefas que
+temos no Vantoro."* Decidido com ele: apagar todas, tirar o "Lembrar" e a tela
+de Tarefas do painel, e mostrar ao abrir a conversa um lembrete quando a OS do
+cliente tem tarefa com o prazo vencido (o painel lê da ficha do Vantoro, que
+manda `prazo` e `atrasada` em cada pendência desde a PR #647 de lá).
+
+**Medido em 02/12, só contando:** 602 tarefas, 582 abertas e todas atrasadas;
+566 criadas pelo Quazar (507 por OS, 59 por blindagem) e 16 pela equipe.
+
+`sql/automaticos/081-as-tarefas-do-zorvin-saem.sql`:
+
+- **apaga todas as linhas de `zorvin_tarefas` e de `zorvin_atencao_tarefas`,
+  uma vez** (a semente `tarefas:apagar-todas-081`): rodar a pasta de novo não
+  apaga a tarefa criada depois. As tabelas ficam, sem uso;
+- **`zorvin_atencao_avisar` deixa só a nota** (a do 068 sem as tarefas, sem os
+  tetos), e a nota da OS termina dizendo que as tarefas atrasadas aparecem no
+  alto da conversa e na Ficha no Vantoro. A resposta tem as mesmas chaves
+  (`tarefas`, `adiadas` e `fechadas` sempre 0): a ponte não mudou. **É a versão
+  de referência da função** (regra 5);
+- só a ponte chama a rodada, como antes.
+
+Prova: seção 162, dentro da 138 (num Postgres de verdade): o banco limpo, o
+apagar uma vez (com a conferência dizendo quantas), a rodada só com a nota, e
+rodar de novo e a pasta na ordem sem trazer as tarefas de volta.
+
 ### O Quazar responde quem espera (script 069, 25/11)
 
 Pedido do Rodrigo, depois do 068: *"Você mencionou: 'O Quazar ainda não
