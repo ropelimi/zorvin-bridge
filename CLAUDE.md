@@ -5113,6 +5113,26 @@ Prova: seção 160. **3 sabotagens e 3 pegas**: sem o poder do dono (pelo
 painel, a sigla sai minúscula); sem a palavra inteira ("Maxwell CCRed"); e a
 lista plantada em toda rodada.
 
+
+### "Quem participou da conversa" em todos os telefones (script 080, 02/12)
+
+Pedido do Rodrigo: o filtro "Quem participou da conversa" lista as conversas
+em todos os telefones, como a busca. `sql/automaticos/080-quem-participou-em-todos-os-telefones.sql`:
+
+- **`atendentes_do_telefone(p_advogado, p_todos_os_telefones default false)`** e
+  **`conversas_por_atendente(…, p_todos_os_telefones default false)`**: com o
+  argumento verdadeiro, não recortam no telefone. As duas são `security
+  invoker`: cada pessoa vê o que a regra de acesso de `conversas` deixa;
+- **`conversas_por_atendente` devolve `advogado_id`** e põe as do telefone
+  aberto primeiro (o teto de 500 corta primeiro as dos outros);
+- **as de antes saem na mesma transação** (duas com o mesmo nome dariam "is not
+  unique"); a chamada de antes continua valendo pelos padrões;
+- **é a versão de referência das duas** (regra 5); os arquivos de agosto são
+  história. A conferência as chama no papel de quem atende.
+
+Prova: seção 161, num Postgres de verdade, sobre os dois arquivos de agosto
+aplicados a partir dos próprios arquivos (11 conferências).
+
 ### Só quem espera resposta fica, e a equipe é avisada (script 068, 25/11)
 
 Pedido do Rodrigo, no mesmo dia do 066: *"Para as conversas em que o cliente

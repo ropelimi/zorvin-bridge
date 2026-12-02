@@ -32008,5 +32008,125 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   }
 }
 
+// ============================================================
+//  161. "QUEM PARTICIPOU DA CONVERSA" EM TODOS OS TELEFONES (080), num
+//  Postgres de verdade (02/12)
+//
+//  O filtro de quem participou recortava no telefone aberto. A seção guarda:
+//    - num banco limpo, não faz nada;
+//    - com o argumento novo, as conversas e as contagens de todos os
+//      telefones, com as do telefone aberto primeiro e o telefone de cada uma;
+//    - sem ele (a chamada do painel de antes), só o telefone aberto;
+//    - a regra de acesso de `conversas` continua valendo (security invoker);
+//    - as de antes saem, e rodar de novo não acusa defeito.
+// ============================================================
+{
+  console.log("\n161. Quem participou da conversa em todos os telefones (080), num Postgres de verdade");
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 080 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const fs = await import("node:fs");
+    const lerSql = (r) => fs.readFileSync(new URL(`../sql/${r}`, import.meta.url), "utf8");
+    const S080 = lerSql("automaticos/080-quem-participou-em-todos-os-telefones.sql");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    async function bancoNovo() {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const cl = new pg.Client({ connectionString: u.toString(), ssl: false }); await cl.connect(); clientes.push(cl);
+      return cl;
+    }
+    const conferencia = async (c) => {
+      const r = await c.query(S080);
+      const ultimo = Array.isArray(r) ? r[r.length - 1] : r;
+      return Object.fromEntries(ultimo.rows.map((x) => [x.item, x.resposta]));
+    };
+    const guardado = async (fn) => { try { return await fn(); } catch (e) { return { erro: e.message, codigo: e.code }; } };
+    const TA = "aaaaaaaa-0000-0000-0000-000000000000", TB = "bbbbbbbb-0000-0000-0000-000000000000";
+    const ANA = "11111111-1111-1111-1111-111111111111", BIA = "22222222-2222-2222-2222-222222222222";
+    try {
+      // ---- 161a. banco limpo ----
+      const vazio = await bancoNovo();
+      const cv = await conferencia(vazio);
+      ok("161a num banco limpo, não faz nada", cv["sem as tabelas do Zorvin"] === "nada a fazer aqui", JSON.stringify(cv));
+
+      // ---- 161b. o banco com as funções de agosto ----
+      const c = await bancoNovo();
+      await c.query(`
+        do $$ begin
+          if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
+          if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
+        end $$;
+        create schema if not exists auth;
+        create or replace function auth.uid() returns uuid language sql stable
+          as $f$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $f$;
+        grant usage on schema auth to authenticated, anon;
+        create function zorvin_sem_acento(t text) returns text language sql immutable as $f$ select lower(t) $f$;
+        create table usuarios (id uuid primary key, nome text);
+        create table conversas (id uuid primary key, advogado_id uuid, ultima_atividade timestamptz);
+        create table mensagens (id uuid primary key default gen_random_uuid(), conversa_id uuid, enviado_por text, enviado_por_id uuid);
+        grant select on usuarios, conversas, mensagens to authenticated;
+        insert into usuarios values ('${ANA}', 'Ana'), ('${BIA}', 'Bia');
+        insert into conversas values
+          ('c0000000-0000-0000-0000-000000000001', '${TA}', now() - interval '1 day'),
+          ('c0000000-0000-0000-0000-000000000002', '${TB}', now()),
+          ('c0000000-0000-0000-0000-000000000003', '${TB}', now() - interval '2 day');
+        insert into mensagens (conversa_id, enviado_por, enviado_por_id) values
+          ('c0000000-0000-0000-0000-000000000001', 'Ana', '${ANA}'),
+          ('c0000000-0000-0000-0000-000000000002', 'Ana', '${ANA}'),
+          ('c0000000-0000-0000-0000-000000000003', 'BIA', null);`);
+      await c.query(lerSql("2026-08-filtrar-por-atendente.sql"));
+      await c.query(lerSql("2026-08-atendentes-em-todos-os-telefones.sql"));
+      const c1 = await conferencia(c);
+      ok("161b a instalação não acusa defeito", Object.keys(c1).length >= 5 && Object.values(c1).every((v) => v === "true" || v === "sim"), JSON.stringify(c1));
+
+      const conversas = async (todos) => (await c.query(
+        todos ? `select id::text, advogado_id::text from conversas_por_atendente($1, $2::uuid[], false, 500, true)`
+              : `select id::text, advogado_id::text from conversas_por_atendente($1, $2::uuid[])`,
+        [TA, [ANA, BIA]])).rows;
+      const um = await conversas(false);
+      ok("161c a chamada de antes continua só no telefone aberto", um.length === 1 && um[0].advogado_id === TA, JSON.stringify(um));
+      const todos = await conversas(true);
+      ok("com o argumento novo, as conversas de todos os telefones", todos.length === 3, JSON.stringify(todos));
+      ok("as do telefone aberto primeiro, e o telefone de cada uma",
+         todos.length === 3 && todos[0].advogado_id === TA && todos[1].id.endsWith("2") && todos[2].advogado_id === TB, JSON.stringify(todos));
+      const so = (await c.query(`select id::text from conversas_por_atendente($1, $2::uuid[], true, 500, true)`, [TA, [ANA, BIA]])).rows;
+      ok("e 'todos juntos' continua pedindo as duas na mesma conversa", so.length === 0, JSON.stringify(so));
+
+      const att = async (todos) => Object.fromEntries((await c.query(
+        todos ? "select id::text, conversas from atendentes_do_telefone($1, true)" : "select id::text, conversas from atendentes_do_telefone($1)",
+        [TA])).rows.map((x) => [x.id, Number(x.conversas)]));
+      const a1 = await att(false), a2 = await att(true);
+      ok("161d a lista de pessoas, de antes, conta só o telefone aberto", a1[ANA] === 1 && !a1[BIA], JSON.stringify(a1));
+      ok("e com o argumento novo, todos os telefones (o histórico pelo nome também)", a2[ANA] === 2 && a2[BIA] === 1, JSON.stringify(a2));
+
+      // ---- 161e. a regra de acesso continua valendo ----
+      await c.query(`alter table conversas enable row level security;
+        create policy so_ta on conversas for select to authenticated using (advogado_id = '${TA}')`);
+      await c.query("begin; set local role authenticated");
+      const vis = await guardado(() => c.query(`select id::text from conversas_por_atendente($1, $2::uuid[], false, 500, true)`, [TA, [ANA, BIA]]));
+      const visA = await guardado(() => c.query("select id::text, conversas from atendentes_do_telefone($1, true)", [TA]));
+      await c.query("rollback");
+      ok("161e quem atende só um telefone recebe só as dele", vis.rows?.length === 1, JSON.stringify(vis.rows || vis.erro));
+      ok("e a contagem também", (visA.rows || []).find((x) => x.id === ANA)?.conversas == 1, JSON.stringify(visA.rows || visA.erro));
+
+      // ---- 161f. rodar de novo ----
+      const c2 = await conferencia(c);
+      ok("161f rodar de novo não acusa defeito", Object.keys(c2).length >= 5 && Object.values(c2).every((v) => v === "true" || v === "sim"), JSON.stringify(c2));
+    } catch (e) {
+      ok("a seção 161 rodou até o fim", false, e.stack || e.message);
+    } finally {
+      for (const cl of clientes) await cl.end().catch(() => {});
+      for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
+      await raiz.end().catch(() => {});
+    }
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
