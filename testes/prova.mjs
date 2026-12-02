@@ -28055,7 +28055,7 @@ create policy conversas_mexer on conversas for update to authenticated using (po
       "066-quem-pede-atencao-nao-e-finalizado.sql", "067-a-lista-de-atencao-se-troca-com-where.sql",
       "068-so-quem-espera-resposta-fica-e-a-equipe-e-avisada.sql", "069-o-quazar-responde-quem-espera.sql",
       "070-o-quazar-nao-escreve-para-telefone-desconectado.sql", "071-o-quazar-pede-o-nome-e-o-cpf.sql",
-      "073-o-quazar-anota-se-leu-o-caso.sql",
+      "073-o-quazar-anota-se-leu-o-caso.sql", "081-as-tarefas-do-zorvin-saem.sql",
     ].map((a) => [a.slice(0, 3), ler(a)]));
     const ESQUEMA = `
 do $$ begin
@@ -28929,6 +28929,55 @@ create policy conversas_mexer on conversas for update to authenticated using (po
         ok("nem apaga o que foi anotado", item(de2, /respostas a quem espera com a anotação/) === "1"
            && /1 de subsídio/.test((await guardado(() => q.query("select resposta_contexto from zorvin_quazar_faxina where id = $1", [fx]))).rows?.[0]?.resposta_contexto || ""),
            JSON.stringify(de2));
+      }
+
+      // ============================================================
+      //  162. AS TAREFAS DO ZORVIN SAEM (081), no mesmo Postgres (02/12)
+      //
+      //    - num banco sem o Zorvin, nada, e diz;
+      //    - apaga todas as tarefas e o registro das do Quazar, uma vez;
+      //    - a rodada dos avisos deixa só a nota, e nenhuma tarefa nasce;
+      //    - rodar de novo não apaga a tarefa criada depois (a semente).
+      // ============================================================
+      {
+        const limpo = await bancoNovo();
+        const r0 = await guardado(() => aplicar(limpo, S["081"]));
+        ok("162a num banco sem o Zorvin, o 081 não faz nada e diz isso", /nada a fazer/.test(String(item(r0, /sem as tabelas/))), JSON.stringify(r0));
+        const q = await zorvin([...ANTES, "068"]);
+        const A = await q.esperando("557188881111", 5, "pendente");
+        const B = await q.esperando("5541944443333", 6, "pendente");
+        await q.trocar([
+          { id: 991, telefones: ["71988881111"], ordem_servico: OS(91, "ana.silva") },
+          { id: 992, telefones: ["41944443333"], blindagem: BLIND },
+        ]);
+        await q.avisar();
+        const antes = (await q.query("select (select count(*) from zorvin_tarefas)::int t, (select count(*) from zorvin_atencao_tarefas)::int r")).rows[0];
+        ok("(antes do 081, a rodada do 068 cria tarefas)", antes.t > 0 && antes.r > 0, JSON.stringify(antes));
+        const conf = await guardado(() => aplicar(q, S["081"]));
+        ok("162b o 081 aplica, e a conferência não acusa defeito", lista(conf).length > 0 && !defeito(conf), JSON.stringify(conf));
+        const depois = (await q.query("select (select count(*) from zorvin_tarefas)::int t, (select count(*) from zorvin_atencao_tarefas)::int r")).rows[0];
+        ok("apaga todas as tarefas e o registro das do Quazar", depois.t === 0 && depois.r === 0, JSON.stringify(depois));
+        ok("e a conferência diz quantas apagou", item(conf, /tarefas apagadas nesta rodada/) === String(antes.t), JSON.stringify(conf));
+        ok("a rodada dos avisos não cita mais as tarefas", (await q.query(
+          `select pg_get_functiondef('public.zorvin_atencao_avisar(integer, integer, integer)'::regprocedure) !~ 'zorvin_tarefas' as ok`)).rows[0].ok);
+        await q.query("delete from zorvin_atencao_avisos where true");
+        const r = await q.avisar();
+        ok("162c a rodada deixa a nota, e nenhuma tarefa nasce", r?.notas >= 2 && r?.tarefas === 0
+           && (await q.query("select count(*)::int n from zorvin_tarefas")).rows[0].n === 0, JSON.stringify(r));
+        const nota = (await q.notas(A.conv)).map((n) => n.texto).join(" | ");
+        ok("e a nota da OS diz onde ver as tarefas atrasadas", /As tarefas atrasadas da OS aparecem/.test(nota) && /nº 91/.test(nota), nota.slice(0, 300));
+        ok("a nota da blindagem também nasce", (await q.notas(B.conv)).length > 0);
+        ok("quem entrou continua sem chamar a rodada", !(await q.query(
+          "select has_function_privilege('authenticated', 'public.zorvin_atencao_avisar(integer, integer, integer)', 'execute') p")).rows[0].p
+           && !(await q.query("select has_function_privilege('anon', 'public.zorvin_atencao_avisar(integer, integer, integer)', 'execute') p")).rows[0].p);
+        await q.query("insert into zorvin_tarefas (conversa_id, texto, vence_em) values ($1, 'criada depois', now())", [A.conv]);
+        const de2 = await guardado(() => aplicar(q, S["081"]));
+        ok("162d rodar de novo não acusa defeito", lista(de2).length > 0 && !defeito(de2), JSON.stringify(de2));
+        ok("nem apaga a tarefa criada depois (apaga uma vez só)", (await q.query("select count(*)::int n from zorvin_tarefas")).rows[0].n === 1
+           && item(de2, /tarefas apagadas nesta rodada/) === "0", JSON.stringify(de2));
+        await q.query(S["068"]); await q.query(S["081"]);
+        ok("e a pasta na ordem (o 068 de novo, depois o 081) deixa a rodada só com a nota", (await q.query(
+          `select pg_get_functiondef('public.zorvin_atencao_avisar(integer, integer, integer)'::regprocedure) !~ 'zorvin_tarefas' as ok`)).rows[0].ok);
       }
     } finally {
       for (const cl of clientes) await cl.end().catch(() => {});
