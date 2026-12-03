@@ -1616,10 +1616,36 @@ Prova: seção 51-inst (a instalação num banco vazio, a ponte subindo de novo,
 banco que já tem o Zorvin, sem a variável, o modo conferir e a instalação que
 quebra no meio).
 
-**O que vem depois, na ordem combinada:** a marca configurável (nome, logo e
-cores no lugar de "Ropelimi"), os textos e o Quazar sem o jeito de advocacia,
-as funções só do escritório desligadas por padrão, e o passo a passo de
-instalação de um cliente.
+**O que vem depois, na ordem combinada:** os textos e o Quazar sem o jeito de
+advocacia (com uma palavra padrão no lugar de "advogado", como "usuário" ou
+"telefone"), as funções só do escritório desligadas por padrão, e o passo a
+passo de instalação de um cliente.
+
+**A marca NÃO muda, e é decisão do Rodrigo (03/12):** *"A marca sempre será
+Ropelimi Zorvin, porque é o nome do sistema. Assim como Quazar, que não deve
+mudar o nome."* Não proponha marca configurável: todo cliente usa o Ropelimi
+Zorvin e o Quazar. O que muda por cliente é o que eles dizem, e não o nome.
+
+## A conta da Nvoip guardada para a equipe (script 082, 03/12)
+
+Pedido do Rodrigo: *"Pode fazer para guardar a senha SIP no Zorvin"*.
+`sql/automaticos/082-a-linha-de-ligacao-guardada.sql` cria
+`zorvin_linha_de_ligacao` (uma linha só: `wss`, `usuario`, `senha`, `dominio`,
+quem mudou e quando, do gatilho). Quem administra guarda pela tela Ligações
+(teste) do painel, e o telefone das conversas conecta sozinho com ela.
+
+- **Lê quem entrou E está ativo** (`usuarios.ativo`): quem saiu do escritório
+  não alcança, nem com a sessão aberta. **Grava, troca e apaga só quem
+  administra** (`zorvin_admin()`). Quem não entrou não alcança nada (a herança
+  é tirada antes de dar o que a tela usa).
+- **A equipe lê a senha, e é decisão**: quem fala SIP com a Nvoip é o
+  navegador de quem liga (JsSIP), e ele precisa dela. A ponte não usa a tabela.
+- **A linha não nasce no script**: sem linha é "ninguém guardou", e o painel
+  pede a conta como antes.
+- **A conferência roda no papel de quem atende** (a régua 4): lê sem erro, não
+  grava, e `anon` sem acesso.
+
+Prova: seção 163, num Postgres de verdade, com a herança da Supabase.
 
 ## A equipe sem Vantoro — a mesma tela, outra fonte
 

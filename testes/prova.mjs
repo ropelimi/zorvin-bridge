@@ -7731,10 +7731,21 @@ console.log("\n50. A busca pede só o que o painel usa");
            JSON.stringify(fim && fim.instalacao));
         const aut = fs.readdirSync(AUTOMATICOS).filter((n) => /^\d+-.*\.sql$/.test(n));
         const anotados = await linhas(b, "select nome, origem from public.zorvin_scripts_aplicados order by nome");
+        // OS QUE A INSTALAÇÃO JÁ CONTÉM (até o `inclui-ate` dela) ficam anotados
+        // como dela; OS QUE VIERAM DEPOIS (o 082 em diante, até a instalação ser
+        // gerada de novo) rodam por cima, como qualquer script, na mesma rodada.
+        const ate = fim && fim.instalacao ? Number(fim.instalacao.inclui_ate) : 0;
+        const dentro = aut.filter((n) => Number(n.slice(0, 3)) <= ate);
+        const depois = aut.filter((n) => Number(n.slice(0, 3)) > ate);
+        const daInstalacao = anotados.filter((r) => r.origem === "instalacao");
         ok("cada script automático que ela já contém fica anotado como da instalação, e a própria instalação também",
-           anotados.length === aut.length + 1 && anotados.every((r) => r.origem === "instalacao")
-             && anotados.some((r) => r.nome === "instalacao/000-o-zorvin-do-zero.sql"),
-           `${anotados.length} anotados para ${aut.length} na pasta`);
+           daInstalacao.length === dentro.length + 1
+             && daInstalacao.some((r) => r.nome === "instalacao/000-o-zorvin-do-zero.sql"),
+           `${daInstalacao.length} da instalação para ${dentro.length} até o ${ate}`);
+        ok("e os que vieram depois dela rodam por cima, na mesma rodada",
+           anotados.length === aut.length + 1
+             && depois.every((n) => anotados.some((r) => r.nome === n && r.origem !== "instalacao")),
+           `${anotados.length} anotados para ${aut.length} na pasta; depois do ${ate}: ${depois.join(", ") || "nenhum"}`);
         ok("o banco ganha as tabelas do Zorvin", Number(await umValor(b, "select count(*) from pg_tables where schemaname = 'public'")) >= 58);
         ok("e as funções e as regras de acesso",
            Number(await umValor(b, "select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'")) >= 100
@@ -32326,6 +32337,130 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
       ok("161f rodar de novo não acusa defeito", Object.keys(c2).length >= 5 && Object.values(c2).every((v) => v === "true" || v === "sim"), JSON.stringify(c2));
     } catch (e) {
       ok("a seção 161 rodou até o fim", false, e.stack || e.message);
+    } finally {
+      for (const cl of clientes) await cl.end().catch(() => {});
+      for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
+      await raiz.end().catch(() => {});
+    }
+  }
+}
+
+// ============================================================
+//  163. A LINHA DE LIGAÇÃO GUARDADA (082), num Postgres de verdade (03/12)
+//
+//  A conta da Nvoip guardada para a equipe. A seção guarda:
+//    - num banco limpo, não faz nada;
+//    - quem administra grava, troca e apaga, e quem mudou é do gatilho;
+//    - quem atende lê e não grava, troca nem apaga;
+//    - quem saiu (ativo falso) não lê;
+//    - quem não entrou não alcança nada;
+//    - rodar de novo não acusa defeito nem apaga a conta.
+// ============================================================
+{
+  console.log("\n163. A linha de ligação guardada (082), num Postgres de verdade");
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 082 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const fs = await import("node:fs");
+    const S082 = fs.readFileSync(new URL("../sql/automaticos/082-a-linha-de-ligacao-guardada.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    async function bancoNovo() {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const cl = new pg.Client({ connectionString: u.toString(), ssl: false }); await cl.connect(); clientes.push(cl);
+      return cl;
+    }
+    const conferencia = async (c) => {
+      const r = await c.query(S082);
+      const ultimo = Array.isArray(r) ? r[r.length - 1] : r;
+      return Object.fromEntries(ultimo.rows.map((x) => [x.item, x.resposta]));
+    };
+    const guardado = async (fn) => { try { return await fn(); } catch (e) { return { erro: e.message, codigo: e.code }; } };
+    const ADM = "11111111-1111-1111-1111-111111111111", ATENDE = "22222222-2222-2222-2222-222222222222", SAIU = "33333333-3333-3333-3333-333333333333";
+    // Cada pergunta numa transação, no papel de quem entrou, como `quem`.
+    const como = async (c, quem, sql, args = []) => {
+      await c.query("begin");
+      try {
+        await c.query("set local role authenticated");
+        await c.query("select set_config('request.jwt.claim.sub', $1, true)", [quem || ""]);
+        const r = await guardado(() => c.query(sql, args));
+        await c.query("commit");
+        return r;
+      } catch (e) { await c.query("rollback").catch(() => {}); return { erro: e.message }; }
+    };
+    try {
+      // ---- 163a. banco limpo ----
+      const vazio = await bancoNovo();
+      const cv = await conferencia(vazio);
+      ok("163a num banco limpo, não faz nada", cv["sem as tabelas do Zorvin"] === "a linha de ligação não foi criada", JSON.stringify(cv));
+
+      // ---- 163b. o banco com o Zorvin ----
+      const c = await bancoNovo();
+      await c.query(`
+        do $$ begin
+          if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
+          if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
+        end $$;
+        create schema if not exists auth;
+        create or replace function auth.uid() returns uuid language sql stable
+          as $f$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $f$;
+        grant usage on schema auth to authenticated, anon;
+        grant usage on schema public to authenticated, anon;
+        create table usuarios (id uuid primary key, nome text, admin boolean not null default false, ativo boolean not null default true);
+        create table conversas (id uuid primary key);
+        alter table usuarios enable row level security;
+        create policy usuarios_leitura on usuarios for select to authenticated using (id = auth.uid());
+        grant select on usuarios to authenticated;
+        create function zorvin_admin() returns boolean language sql stable security definer set search_path = public
+          as $f$ select exists (select 1 from usuarios where id = auth.uid() and admin and ativo) $f$;
+        grant execute on function zorvin_admin() to authenticated;
+        insert into usuarios values ('${ADM}', 'Adm', true, true), ('${ATENDE}', 'Ana', false, true), ('${SAIU}', 'Bia', false, false);
+        -- A HERANÇA DA SUPABASE: tabela nova nasce para anon e authenticated.
+        alter default privileges in schema public grant all on tables to anon, authenticated;`);
+      const c1 = await conferencia(c);
+      ok("163b a instalação não acusa defeito",
+         Object.keys(c1).length >= 4 && Object.entries(c1).every(([k, v]) => v === "true" || (k === "conta guardada" && v === "ainda não")), JSON.stringify(c1));
+
+      // ---- 163c. quem administra grava ----
+      const g = await como(c, ADM, `insert into zorvin_linha_de_ligacao (id, usuario, senha) values (true, '151608001', 's1')
+                                    returning atualizado_por::text`);
+      ok("163c quem administra guarda a conta, e quem mudou é do gatilho", g.rows?.[0]?.atualizado_por === ADM, JSON.stringify(g.rows || g.erro));
+      const t = await como(c, ADM, "update zorvin_linha_de_ligacao set senha = 's2', atualizado_por = null where id returning senha, atualizado_por::text");
+      ok("…troca a senha, e a tela não apaga quem mudou", t.rows?.[0]?.senha === "s2" && t.rows[0].atualizado_por === ADM, JSON.stringify(t.rows || t.erro));
+
+      // ---- 163d. quem atende lê, e não muda ----
+      const l = await como(c, ATENDE, "select usuario, senha from zorvin_linha_de_ligacao");
+      ok("163d quem atende lê a conta (o navegador precisa dela para ligar)", l.rows?.length === 1 && l.rows[0].senha === "s2", JSON.stringify(l.rows || l.erro));
+      const u = await como(c, ATENDE, "update zorvin_linha_de_ligacao set senha = 'hack'");
+      const d = await como(c, ATENDE, "delete from zorvin_linha_de_ligacao");
+      const i = await como(c, ATENDE, "insert into zorvin_linha_de_ligacao (id, usuario, senha) values (true, 'x', 'x') on conflict (id) do update set senha = 'x'");
+      const depois = (await c.query("select senha from zorvin_linha_de_ligacao")).rows;
+      ok("…e não troca, não apaga nem grava por cima", u.rowCount === 0 && d.rowCount === 0 && Boolean(i.erro) && depois[0]?.senha === "s2",
+         JSON.stringify({ u: u.rowCount ?? u.erro, d: d.rowCount ?? d.erro, i: i.erro || i.rowCount, depois }));
+
+      // ---- 163e. quem saiu, e quem não entrou ----
+      const s = await como(c, SAIU, "select count(*)::int as n from zorvin_linha_de_ligacao");
+      ok("163e quem saiu do escritório não lê a conta", s.rows?.[0]?.n === 0, JSON.stringify(s.rows || s.erro));
+      const anon = (await c.query("select has_table_privilege('anon', 'public.zorvin_linha_de_ligacao', 'select') as v")).rows[0].v;
+      ok("…e quem não entrou não alcança nada", anon === false, String(anon));
+
+      // ---- 163f. rodar de novo ----
+      const c2 = await conferencia(c);
+      const ainda = (await c.query("select senha from zorvin_linha_de_ligacao")).rows;
+      ok("163f rodar de novo não acusa defeito nem apaga a conta",
+         c2["conta guardada"] === "sim" && c2["só quem administra grava a conta"] === "true" && ainda[0]?.senha === "s2", JSON.stringify({ c2, ainda }));
+
+      // ---- 163g. quem administra apaga ----
+      const a = await como(c, ADM, "delete from zorvin_linha_de_ligacao where id");
+      ok("163g quem administra apaga a conta", a.rowCount === 1, JSON.stringify(a.rowCount ?? a.erro));
+    } catch (e) {
+      ok("a seção 163 rodou até o fim", false, e.stack || e.message);
     } finally {
       for (const cl of clientes) await cl.end().catch(() => {});
       for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
