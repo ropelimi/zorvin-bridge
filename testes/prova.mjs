@@ -32638,5 +32638,92 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   }
 }
 
+// ============================================================
+//  165. A FAXINA SÓ ONDE SE ESCOLHE (084, 03/12)
+//
+//  A seção guarda:
+//    - num banco sem o 024, o 084 não faz nada;
+//    - o banco do escritório fica com a faxina ligada; o da instalação do
+//      zero, desligada; rodar de novo não muda a chave;
+//    - na ponte, a faxina desligada não pergunta nada ao banco (nada é
+//      finalizado) e diz uma vez no log; ligada, e sem a coluna, roda.
+// ============================================================
+{
+  console.log("\n165. A faxina só onde se escolhe (084)");
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 084 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (a parte do banco pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const fs = await import("node:fs");
+    const S084 = fs.readFileSync(new URL("../sql/automaticos/084-a-faxina-so-onde-se-escolhe.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    async function bancoNovo() {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const cl = new pg.Client({ connectionString: u.toString(), ssl: false }); await cl.connect(); clientes.push(cl);
+      return cl;
+    }
+    const conferencia = async (c) => {
+      const r = await c.query(S084);
+      const ultimo = Array.isArray(r) ? r[r.length - 1] : r;
+      return Object.fromEntries(ultimo.rows.map((x) => [x.item, x.resposta]));
+    };
+    const montar = (c, instalacao) => c.query(`
+      create table zorvin_copiloto (id boolean primary key default true check (id), instrucoes text);
+      insert into zorvin_copiloto (id, instrucoes) values (true, 'manual');
+      create table zorvin_scripts_aplicados (nome text primary key, origem text);
+      insert into zorvin_scripts_aplicados values ('001-quem-entra-vira-gente.sql', '${instalacao ? "instalacao" : "a_mao"}');`);
+    try {
+      const cv = await conferencia(await bancoNovo());
+      ok("165a num banco sem o 024, não faz nada e diz", /rode o 024/.test(cv["sem a tabela do Quazar"] || ""), JSON.stringify(cv));
+      const esc = await bancoNovo(); await montar(esc, false);
+      const ce = await conferencia(esc);
+      ok("165b o banco do escritório fica com a faxina ligada", ce["a faxina nesta instalação"] === "ligada", JSON.stringify(ce));
+      const nova = await bancoNovo(); await montar(nova, true);
+      const cn = await conferencia(nova);
+      ok("165c a instalação do zero fica com a faxina desligada", cn["a faxina nesta instalação"] === "desligada", JSON.stringify(cn));
+      await nova.query("update zorvin_copiloto set faxina = true where true");
+      const c2 = await conferencia(nova);
+      ok("165d rodar de novo não muda a chave", c2["a faxina nesta instalação"] === "ligada" && /já existia/.test(c2["decidido nesta rodada"] || ""), JSON.stringify(c2));
+    } catch (e) {
+      ok("a parte do banco da seção 165 rodou até o fim", false, e.stack || e.message);
+    } finally {
+      for (const cl of clientes) await cl.end().catch(() => {});
+      for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
+      await raiz.end().catch(() => {});
+    }
+  }
+
+  // ---- 165e. na ponte ----
+  const rodar = async (linha) => {
+    let chamadas = 0;
+    const t = await subirTudo({ FAXINA_PRIMEIRA_MS: "200", FAXINA_INTERVALO_MS: "500", FAXINA_PAUSA_MS: "10", ANTHROPIC_API_KEY: "" }, {
+      tabelas: { zorvin_copiloto: [{ id: true, instrucoes: "manual", ...linha }] },
+      rpcs: { zorvin_faxina_quietas: () => { chamadas += 1; return { corpo: [] }; } },
+    });
+    await espera(2200);
+    const log = t.registro.join("");
+    await t.parar();
+    return { chamadas, log };
+  };
+  try {
+    const desligada = await rodar({ faxina: false, ramo: "geral" });
+    ok("165e a faxina desligada não pergunta nada ao banco", desligada.chamadas === 0, `${desligada.chamadas} chamadas`);
+    ok("…e diz uma vez no log", (desligada.log.match(/faxina: desligada nesta instalação/g) || []).length === 1,
+       desligada.log.split("\n").filter((l) => /faxina/.test(l)).join(" | "));
+    const ligada = await rodar({ faxina: true });
+    ok("165f ligada, roda", ligada.chamadas >= 2 && !/desligada nesta instalação/.test(ligada.log), `${ligada.chamadas} chamadas`);
+    const semColuna = await rodar({});
+    ok("…e sem a coluna (um banco antes do 084), roda como sempre", semColuna.chamadas >= 2, `${semColuna.chamadas} chamadas`);
+  } catch (e) {
+    ok("a parte da ponte da seção 165 rodou até o fim", false, e.stack || e.message);
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
