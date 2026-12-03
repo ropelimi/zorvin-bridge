@@ -1618,8 +1618,9 @@ quebra no meio).
 
 **O que vem depois, na ordem combinada:** ~~os textos e o Quazar sem o jeito de
 advocacia~~ (feito: ver "O ramo da instalação (script 083, 03/12)", logo
-abaixo), as funções só do escritório desligadas por padrão, e o passo a
-passo de instalação de um cliente.
+abaixo), ~~as funções só do escritório desligadas por padrão~~ (feito: ver "A
+faxina só onde se escolhe (script 084, 03/12)"), e o passo a passo de
+instalação de um cliente.
 
 **A marca NÃO muda, e é decisão do Rodrigo (03/12):** *"A marca sempre será
 Ropelimi Zorvin, porque é o nome do sistema. Assim como Quazar, que não deve
@@ -1684,6 +1685,39 @@ Prova: seção 164 (o 083 num Postgres de verdade, e a ponte: no ramo `geral` as
 regras da sugestão e do resumo sem processo, juiz, gov.br nem escritório, as
 regras gerais de pé, o manual, as lições e a conversa como vieram; sem o ramo,
 o pedido igual ao do ramo `advocacia`).
+
+## A faxina só onde se escolhe (script 084, 03/12)
+
+Pedido do Rodrigo, a segunda parte do plano de venda: as funções que são só do
+jeito do escritório nascem desligadas numa instalação nova.
+
+**Medido nas rotinas da ponte em 03/12:** quase todas já nascem desligadas numa
+instalação nova, sem mudar nada:
+
+| rotina | numa instalação nova |
+|---|---|
+| avisos de audiência, etiquetas, quem pede atenção, a identificação pelo CPF, o caso do cliente | só com o Vantoro (`VANTORO_API_URL`) |
+| resposta fora do horário, distribuição, Quazar à noite, de dia e em quem espera, a retomada | uma chave por departamento ou telefone, que nasce desligada (as sementes do escritório não rodam numa instalação do zero) |
+| funil pela IA, acompanhamento por etapa | uma chave por funil ou regras que ninguém escreveu |
+| transcrição, aprender com as conversas | servem a qualquer empresa, e ficam |
+| **a faxina do Quazar (064)** | **ligava sozinha**, e finalizava as conversas paradas há 7 dias |
+
+`sql/automaticos/084-a-faxina-so-onde-se-escolhe.sql` cria
+`zorvin_copiloto.faxina` (padrão falso). Na rodada que cria a coluna, o banco da
+instalação do zero (`origem = 'instalacao'`) fica desligado, e qualquer outro (o
+do escritório) **ligado, como está**. Rodar de novo não muda a chave (regra 5).
+
+- **A ponte lê a chave antes de cada volta** (`configDaInstalacao`, a mesma
+  leitura do ramo, de 5 em 5 minutos): desligada, a faxina não pergunta nada ao
+  banco, nada é finalizado sozinho, e o log diz uma vez.
+- **Sem a coluna (um banco antes do 084), a faxina roda**: a ordem da publicação
+  não muda nada no escritório. A leitura que falha fica com o de fábrica (ligada).
+- **Ligar numa instalação** é pelo conector:
+  `update zorvin_copiloto set faxina = true where true`. `FAXINA=desligada`
+  continua desligando em qualquer banco.
+
+Prova: seção 165 (o 084 num Postgres de verdade, e a ponte: desligada, nenhuma
+pergunta ao banco e uma linha no log; ligada e sem a coluna, roda).
 
 ## A conta da Nvoip guardada para a equipe (script 082, 03/12)
 

@@ -10719,18 +10719,22 @@ function anotarUsoDaIa({ rota, modelo, uso, ms, status }) {
 const RAMO_DURA_MS = 5 * 60 * 1000;
 let ramoGuardado = { valor: null, em: 0 };
 
-async function ramoDoZorvin() {
+// A MESMA LEITURA serve o ramo e a chave da faxina (084): as duas moram na
+// linha do Quazar. Sem a coluna, o que o escritório sempre teve.
+const CONFIG_DE_FABRICA = { ramo: 'advocacia', faxina: true };
+async function configDaInstalacao() {
   if (ramoGuardado.valor && Date.now() - ramoGuardado.em < RAMO_DURA_MS) return ramoGuardado.valor;
   try {
     const { data, error } = await supabase.from('zorvin_copiloto').select('*').limit(1);
-    if (error) return ramoGuardado.valor || 'advocacia';
-    const ramo = ((data || [])[0] || {}).ramo;
-    ramoGuardado = { valor: ramo === 'geral' ? 'geral' : 'advocacia', em: Date.now() };
+    if (error) return ramoGuardado.valor || CONFIG_DE_FABRICA;
+    const linha = (data || [])[0] || {};
+    ramoGuardado = { valor: { ramo: linha.ramo === 'geral' ? 'geral' : 'advocacia', faxina: linha.faxina !== false }, em: Date.now() };
   } catch (_) {
-    return ramoGuardado.valor || 'advocacia';
+    return ramoGuardado.valor || CONFIG_DE_FABRICA;
   }
   return ramoGuardado.valor;
 }
+async function ramoDoZorvin() { return (await configDaInstalacao()).ramo; }
 
 // AS TROCAS, na ordem. As mais longas primeiro: "de um escritório de
 // advocacia" antes de "escritório".
@@ -15175,9 +15179,22 @@ async function chamarAFaxina(funcao, argumentos) {
   return null;
 }
 
+let faxinaDesligadaDita = false;
 async function faxinaDoQuazar() {
   if (desligando || faxinaRodando || FAXINA_DESLIGADA || faxinaSemOScript) return;
+  // A FAXINA NASCE DESLIGADA NUMA INSTALAÇÃO NOVA (084, 03/12): finalizar
+  // conversas sozinho foi pedido do escritório para zerar o SAC, e numa empresa
+  // nova seria uma ação que ninguém escolheu. Sem a coluna, liga, como sempre.
   faxinaRodando = true;
+  if (!(await configDaInstalacao()).faxina) {
+    faxinaRodando = false;
+    if (!faxinaDesligadaDita) {
+      faxinaDesligadaDita = true;
+      console.log('faxina: desligada nesta instalação (zorvin_copiloto.faxina): nada é finalizado sozinho.');
+    }
+    return;
+  }
+  faxinaDesligadaDita = false;
   const inicio = Date.now();
   const conta = { silencio: 0, lidas: 0, encerrou: 0, propaganda: 0, pendentes: 0, retomadas: 0, confirmadas: 0, superadas: 0, erros: 0 };
   try {
