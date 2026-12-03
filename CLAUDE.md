@@ -1616,15 +1616,74 @@ Prova: seção 51-inst (a instalação num banco vazio, a ponte subindo de novo,
 banco que já tem o Zorvin, sem a variável, o modo conferir e a instalação que
 quebra no meio).
 
-**O que vem depois, na ordem combinada:** os textos e o Quazar sem o jeito de
-advocacia (com uma palavra padrão no lugar de "advogado", como "usuário" ou
-"telefone"), as funções só do escritório desligadas por padrão, e o passo a
+**O que vem depois, na ordem combinada:** ~~os textos e o Quazar sem o jeito de
+advocacia~~ (feito: ver "O ramo da instalação (script 083, 03/12)", logo
+abaixo), as funções só do escritório desligadas por padrão, e o passo a
 passo de instalação de um cliente.
 
 **A marca NÃO muda, e é decisão do Rodrigo (03/12):** *"A marca sempre será
 Ropelimi Zorvin, porque é o nome do sistema. Assim como Quazar, que não deve
 mudar o nome."* Não proponha marca configurável: todo cliente usa o Ropelimi
 Zorvin e o Quazar. O que muda por cliente é o que eles dizem, e não o nome.
+
+## O ramo da instalação (script 083, 03/12)
+
+Pedido do Rodrigo: *"Sim, comece pela opção 1, sendo que ao invés de
+'advogado' poderia mudar para um padrão do tipo 'usuário' ou 'telefone'."* Os
+textos e o Quazar sem o jeito de advocacia numa instalação nova, e o
+escritório como está.
+
+`sql/automaticos/083-o-ramo-da-instalacao.sql`:
+
+| peça | o quê |
+|---|---|
+| `zorvin_copiloto.ramo` | `advocacia` ou `geral` (padrão `geral`) |
+| na rodada que cria a coluna | o banco montado pela instalação do zero (`origem = 'instalacao'` em `zorvin_scripts_aplicados`) fica `geral`; qualquer outro (o do escritório) fica `advocacia` |
+| as palavras da casa (003) | na instalação do zero, as de fábrica ("advogado") viram "telefone"; a palavra que alguém já trocou fica |
+| rodar de novo | não muda o ramo nem as palavras (regra 5) |
+
+**As regras do Quazar continuam escritas UMA vez, para o escritório.** No ramo
+`geral`, `noRamo` (no `index.js`, chamado em `pedirAoClaude`, por onde passa
+todo pedido à IA) faz duas coisas, na hora:
+
+1. **troca frases conhecidas** (`TROCAS_DO_RAMO_GERAL`, na ordem): "um
+   escritório de advocacia" vira "uma empresa", "juridiquês" vira "termos
+   técnicos", "orientação jurídica… honorários" vira "orientação técnica…
+   preço", "Não invente número de processo…" vira "Não invente número de
+   pedido, valor, data, prazo nem nome", "o escritório" vira "a empresa", com a
+   concordância ("a empresa está aberta");
+2. **tira as linhas** que ainda falam de processo, andamento, intimação, juiz,
+   tribunal, subsídio, LegalMail, gov.br, Serasa, audiência, advocacia ou
+   honorários (`LINHA_DO_RAMO_ADVOCACIA`), e duas seções inteiras
+   (`SECOES_DO_RAMO_ADVOCACIA`): o caso do cliente (Vantoro) e quem não tem
+   cadastro (sem o Vantoro, o Quazar pediria o CPF de todo cliente novo à
+   toa). Sem deixar linha em branco a mais.
+
+- **Só o que a ponte escreveu muda**: o que está dentro das etiquetas do
+  pedido (a conversa, os exemplos, o manual, as rápidas, as lições, as notas, o
+  caso) é do cliente e da equipe, e passa como veio. O manual de uma escola que
+  diga "processo de matrícula" continua dizendo.
+- **No ramo `advocacia`, `noRamo` devolve o texto sem tocar**: o escritório
+  recebe as regras byte a byte como antes, e o cache também.
+- **O ramo é lido de `zorvin_copiloto`** no máximo de 5 em 5 minutos
+  (`ramoDoZorvin`). Sem a coluna (um banco antes do 083), `advocacia`: a ordem
+  da publicação não muda nada no escritório. A leitura que falha fica com o que
+  já se sabia, ou `advocacia`.
+- **Sem o Vantoro, o pedido não leva o bloco `<caso>`** (`casoNoVantoro`
+  devolve `semVantoro`): antes ele dizia "o caso NÃO foi lido (o Zorvin não está
+  ligado ao Vantoro)" a cada pedido. Vale nos dois ramos; o escritório tem o
+  Vantoro, e nada muda para ele.
+- **Trocar o ramo** é pelo conector (`update zorvin_copiloto set ramo = …`);
+  não há tela, e é decisão: é coisa de instalação.
+
+**Fica de fora, e é decisão:** a descrição dos campos do formato da resposta
+(o `output_config` de algumas rotas) não passa pela troca, e a leitura das
+respostas aos avisos de audiência só existe com o Vantoro.
+
+Prova: seção 164 (o 083 num Postgres de verdade, e a ponte: no ramo `geral` as
+regras da sugestão e do resumo sem processo, juiz, gov.br nem escritório, as
+regras gerais de pé, o manual, as lições e a conversa como vieram; sem o ramo,
+o pedido igual ao do ramo `advocacia`).
 
 ## A conta da Nvoip guardada para a equipe (script 082, 03/12)
 

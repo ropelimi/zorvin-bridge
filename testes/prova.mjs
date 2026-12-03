@@ -32469,5 +32469,174 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   }
 }
 
+// ============================================================
+//  164. O RAMO DA INSTALAÇÃO (083, 03/12)
+//
+//  O Quazar sem o jeito de advocacia numa instalação nova, e o escritório
+//  como está. A seção guarda:
+//    - num banco limpo e sem o 024, o 083 não faz nada;
+//    - o banco do escritório (montado pela história) fica 'advocacia', e as
+//      palavras da casa não mudam;
+//    - o banco da instalação do zero fica 'geral', e "advogado" vira
+//      "telefone"; a palavra que alguém já trocou fica;
+//    - rodar de novo não muda o ramo nem as palavras;
+//    - na ponte, o ramo 'geral' tira das regras e do pedido o que é de
+//      advocacia (processo, juiz, gov.br, "escritório de advocacia") e o
+//      CPF da identificação, e mantém o que é do cliente e da equipe (a
+//      conversa, o manual, as lições) como veio;
+//    - sem o ramo, e no ramo 'advocacia', o pedido sai igual ao de antes.
+// ============================================================
+{
+  console.log("\n164. O ramo da instalação (083)");
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 083 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (a parte do banco pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const fs = await import("node:fs");
+    const S083 = fs.readFileSync(new URL("../sql/automaticos/083-o-ramo-da-instalacao.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    async function bancoNovo() {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const cl = new pg.Client({ connectionString: u.toString(), ssl: false }); await cl.connect(); clientes.push(cl);
+      return cl;
+    }
+    const conferencia = async (c) => {
+      const r = await c.query(S083);
+      const ultimo = Array.isArray(r) ? r[r.length - 1] : r;
+      return Object.fromEntries(ultimo.rows.map((x) => [x.item, x.resposta]));
+    };
+    const montar = async (c, { instalacao, palavras = "advogado" }) => {
+      await c.query(`
+        create table zorvin_copiloto (id boolean primary key default true check (id), instrucoes text);
+        insert into zorvin_copiloto (id, instrucoes) values (true, 'manual');
+        create table zorvin_palavras (id boolean primary key default true check (id), singular text not null default 'advogado',
+          plural text not null default 'advogados', genero text not null default 'm');
+        insert into zorvin_palavras (id, singular, plural) values (true, '${palavras}', '${palavras}s');
+        create table zorvin_scripts_aplicados (nome text primary key, origem text);
+        insert into zorvin_scripts_aplicados values ('001-quem-entra-vira-gente.sql', '${instalacao ? "instalacao" : "a_mao"}');`);
+    };
+    try {
+      // ---- 164a. banco limpo ----
+      const vazio = await bancoNovo();
+      const cv = await conferencia(vazio);
+      ok("164a num banco sem o 024, não faz nada e diz", /rode o 024/.test(cv["sem a tabela do Quazar"] || ""), JSON.stringify(cv));
+
+      // ---- 164b. o banco do escritório ----
+      const esc = await bancoNovo();
+      await montar(esc, { instalacao: false });
+      const ce = await conferencia(esc);
+      const re = (await esc.query("select ramo from zorvin_copiloto")).rows[0];
+      const pe = (await esc.query("select singular from zorvin_palavras")).rows[0];
+      ok("164b o banco do escritório fica advocacia", re.ramo === "advocacia" && ce["o ramo desta instalação"] === "advocacia", JSON.stringify({ re, ce }));
+      ok("…e as palavras da casa continuam 'advogado'", pe.singular === "advogado", JSON.stringify(pe));
+
+      // ---- 164c. a instalação do zero ----
+      const nova = await bancoNovo();
+      await montar(nova, { instalacao: true });
+      await conferencia(nova);
+      const rn = (await nova.query("select ramo from zorvin_copiloto")).rows[0];
+      const pn = (await nova.query("select singular, plural from zorvin_palavras")).rows[0];
+      ok("164c a instalação do zero fica geral", rn.ramo === "geral", JSON.stringify(rn));
+      ok("…e 'advogado' vira 'telefone'", pn.singular === "telefone" && pn.plural === "telefones", JSON.stringify(pn));
+      const outra = await bancoNovo();
+      await montar(outra, { instalacao: true, palavras: "corretor" });
+      await conferencia(outra);
+      const po = (await outra.query("select singular from zorvin_palavras")).rows[0];
+      ok("…e a palavra que alguém já trocou fica", po.singular === "corretor", JSON.stringify(po));
+
+      // ---- 164d. rodar de novo ----
+      await nova.query("update zorvin_palavras set singular = 'advogado', plural = 'advogados' where true");
+      await esc.query("update zorvin_copiloto set ramo = 'geral' where true");
+      const c2 = await conferencia(esc);
+      await conferencia(nova);
+      const r2 = (await esc.query("select ramo from zorvin_copiloto")).rows[0];
+      const p2 = (await nova.query("select singular from zorvin_palavras")).rows[0];
+      ok("164d rodar de novo não muda o ramo nem as palavras", r2.ramo === "geral" && p2.singular === "advogado"
+         && /já existia/.test(c2["decidido nesta rodada"] || ""), JSON.stringify({ r2, p2, c2 }));
+      const recusa = await esc.query("update zorvin_copiloto set ramo = 'clinica' where true").then(() => null, (e) => e.code);
+      ok("…e o ramo só aceita advocacia ou geral", recusa === "23514", String(recusa));
+    } catch (e) {
+      ok("a parte do banco da seção 164 rodou até o fim", false, e.stack || e.message);
+    } finally {
+      for (const cl of clientes) await cl.end().catch(() => {});
+      for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
+      await raiz.end().catch(() => {});
+    }
+  }
+
+  // ---- 164e. na ponte: as regras e o pedido no ramo ----
+  async function subirClaude() {
+    const pedidos = [];
+    const srv = http.createServer(async (req, res) => {
+      let corpo = "";
+      for await (const p of req) corpo += p;
+      let json = null;
+      try { json = JSON.parse(corpo); } catch (_) { /* fica nulo */ }
+      pedidos.push(json);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: "msg", type: "message", role: "assistant", model: json && json.model,
+        content: [{ type: "text", text: json && json.output_config && json.output_config.format
+          ? JSON.stringify({ quer: "Saber como está o pedido.", combinado: [], falta: [] })
+          : "<mensagem>Bom dia! Já vou verificar.</mensagem>" }], stop_reason: "end_turn",
+        usage: { input_tokens: 10, output_tokens: 5 } }));
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${srv.address().port}`, pedidos, parar: () => new Promise((r) => srv.close(r)) };
+  }
+  const tabelas = (ramo) => ({
+    contatos: [{ id: "k1", numero: "5511999998888", nome: "Cliente" }],
+    conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1" }],
+    mensagens: [{ id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Como está o meu processo?", criado_em: new Date().toISOString() }],
+    zorvin_copiloto: [{ id: true, instrucoes: "MANUAL: o processo de matrícula leva dois dias.", ...(ramo ? { ramo } : {}) }],
+    zorvin_copiloto_licoes: [{ id: "l1", texto: "Nunca passar o telefone do advogado", criada_em: new Date().toISOString() }],
+    zorvin_sugestoes: [],
+  });
+  const pedir = async (ramo, rota, corpo) => {
+    const claude = await subirClaude();
+    const t = await subirTudo({ ANTHROPIC_API_KEY: "sk-ant-de-mentira", ANTHROPIC_API_URL: claude.url }, { tabelas: tabelas(ramo) });
+    const r = await fetch(`http://127.0.0.1:${t.porta}/copiloto/${rota}`, {
+      method: "POST", headers: { Authorization: "Bearer jwt-bom", "Content-Type": "application/json" }, body: JSON.stringify(corpo),
+    }).then((x) => x.status).catch(() => 0);
+    const p = claude.pedidos[0] || {};
+    await t.parar(); await claude.parar();
+    return { status: r, sistema: (p.system || []).map((x) => x.text).join("\n"), usuario: String(((p.messages || [])[0] || {}).content || "") };
+  };
+  const ADVOCACIA = /processo|andamento|intima[çc]|juiz|tribunal|subs[ií]dio|gov\.br|serasa|audi[êe]n|advoga|advocacia|jur[íi]dic|honor[áa]ri|INSS|escrit[óo]rio/i;
+  const foraDosBlocos = (t) => t.replace(/<(conversa|manual|licoes|sugestao|mensagens_rapidas|notas_aprendidas|exemplos)>[\s\S]*?<\/\1>/g, "");
+  try {
+    const geral = await pedir("geral", "sugerir", { conversa_id: "c1" });
+    const semRamo = await pedir(null, "sugerir", { conversa_id: "c1" });
+    const advocacia = await pedir("advocacia", "sugerir", { conversa_id: "c1" });
+    ok("164e no ramo geral, a sugestão sai", geral.status === 200 && semRamo.status === 200 && advocacia.status === 200,
+       JSON.stringify([geral.status, semRamo.status, advocacia.status]));
+    const sobra = foraDosBlocos(geral.sistema).split("\n").filter((l) => ADVOCACIA.test(l));
+    ok("…as regras não falam de processo, juiz, gov.br, advocacia nem escritório", sobra.length === 0, sobra.join(" | ").slice(0, 600));
+    ok("…e dizem 'uma empresa' no lugar de 'um escritório de advocacia'", /de uma empresa\./.test(geral.sistema), geral.sistema.slice(0, 200));
+    ok("…e as regras gerais ficam de pé (não inventar valor, data, prazo)",
+       /Não invente número de pedido, valor, data, prazo nem nome: use só o que está nesta conversa e no manual/.test(geral.sistema)
+       && /ASSUNTOS QUE SÓ A EQUIPE RESPONDE/.test(geral.sistema) && /COMO TRATAR O CLIENTE/.test(geral.sistema), geral.sistema.slice(0, 300));
+    ok("…sem linha em branco a mais onde as regras saíram", !/\n\n\n/.test(geral.sistema));
+    ok("…o manual e as lições da equipe passam como vieram",
+       geral.sistema.includes("MANUAL: o processo de matrícula leva dois dias.") && geral.sistema.includes("Nunca passar o telefone do advogado"));
+    ok("…a conversa do cliente também", geral.usuario.includes("Como está o meu processo?"), geral.usuario.slice(-400));
+    ok("164f sem o ramo, como o escritório: o pedido sai igual ao do ramo advocacia",
+       semRamo.sistema === advocacia.sistema && semRamo.usuario === advocacia.usuario);
+    ok("…e com as regras de sempre", /escritório de advocacia/.test(advocacia.sistema) && /gov\.br/.test(advocacia.sistema)
+       && /O CASO DO CLIENTE NO ESCRITÓRIO/.test(advocacia.sistema), advocacia.sistema.slice(0, 200));
+    const resumo = await pedir("geral", "resumir", { conversa_id: "c1" });
+    const sobraR = foraDosBlocos(resumo.sistema + "\n" + resumo.usuario).split("\n").filter((l) => ADVOCACIA.test(l));
+    ok("164g o resumo também sai sem o jeito de advocacia", resumo.status === 200 && sobraR.length === 0,
+       `${resumo.status} ${sobraR.join(" | ").slice(0, 400)}`);
+  } catch (e) {
+    ok("a parte da ponte da seção 164 rodou até o fim", false, e.stack || e.message);
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);

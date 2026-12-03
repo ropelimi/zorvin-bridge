@@ -10688,6 +10688,131 @@ function anotarUsoDaIa({ rota, modelo, uso, ms, status }) {
 // vêm, na maioria, dentro de uma hora da chamada anterior da mesma rota. Com as
 // lições numa parte própria (sistemaDoCopiloto), o que muda no dia reescreve
 // pouco.
+// ============================================================
+//  O RAMO DA INSTALAÇÃO (083, 03/12)
+//
+//  Pedido do Rodrigo, para vender o Zorvin: o Quazar sem o jeito de advocacia
+//  numa instalação nova, e o escritório como está. As regras do Quazar
+//  continuam escritas UMA vez, para o escritório (o ramo 'advocacia'); no
+//  ramo 'geral', `noRamo` as passa por duas etapas, na hora do pedido:
+//
+//  1. TROCAS de frases conhecidas ("um escritório de advocacia" vira "uma
+//     empresa", "juridiquês" vira "termos técnicos"), na ordem da lista. É
+//     com elas que as regras gerais importantes (não inventar valor, data,
+//     prazo) ficam de pé sem a palavra "processo";
+//  2. as LINHAS que ainda falam de processo, juiz, intimação, gov.br,
+//     audiência ou honorários SAEM inteiras: são as regras do caso do
+//     Vantoro e da advocacia, que numa instalação sem o Vantoro não servem.
+//
+//  SÓ O QUE A PONTE ESCREVEU muda: o que está dentro das etiquetas do
+//  pedido (a conversa, os exemplos, o manual, as rápidas, as lições, o caso)
+//  é do cliente e da equipe, e passa como veio. O manual de uma imobiliária
+//  que diga "processo" continua dizendo.
+//
+//  NO RAMO 'advocacia' `noRamo` devolve o texto sem tocar em nada: o
+//  escritório recebe as regras byte a byte como antes, e o cache também.
+//
+//  O ramo vem de `zorvin_copiloto.ramo`, lido no máximo de 5 em 5 minutos.
+//  Sem a coluna (um banco antes do 083), 'advocacia'. A leitura que falha
+//  fica com o que já se sabia, ou 'advocacia'.
+// ============================================================
+const RAMO_DURA_MS = 5 * 60 * 1000;
+let ramoGuardado = { valor: null, em: 0 };
+
+async function ramoDoZorvin() {
+  if (ramoGuardado.valor && Date.now() - ramoGuardado.em < RAMO_DURA_MS) return ramoGuardado.valor;
+  try {
+    const { data, error } = await supabase.from('zorvin_copiloto').select('*').limit(1);
+    if (error) return ramoGuardado.valor || 'advocacia';
+    const ramo = ((data || [])[0] || {}).ramo;
+    ramoGuardado = { valor: ramo === 'geral' ? 'geral' : 'advocacia', em: Date.now() };
+  } catch (_) {
+    return ramoGuardado.valor || 'advocacia';
+  }
+  return ramoGuardado.valor;
+}
+
+// AS TROCAS, na ordem. As mais longas primeiro: "de um escritório de
+// advocacia" antes de "escritório".
+const TROCAS_DO_RAMO_GERAL = [
+  ['de um escritório de advocacia', 'de uma empresa'],
+  ['um escritório de advocacia', 'uma empresa'],
+  ['de um escritório', 'de uma empresa'], ['a equipe de um escritório', 'a equipe de uma empresa'],
+  ['ESCRITÓRIO DE ADVOCACIA', 'EMPRESA'],
+  ['Não inventa nada que não esteja na conversa, no manual ou no caso. Não cita número de processo inteiro, valor nem nome de juiz.',
+    'Não inventa nada que não esteja na conversa ou no manual. Não cita valor.'],
+  ['Não invente número de processo, valor, data, prazo, nome nem andamento: use só o que está nesta conversa, no caso e no manual',
+    'Não invente número de pedido, valor, data, prazo nem nome: use só o que está nesta conversa e no manual'],
+  ['Não invente número de processo, valor, data, prazo, nome nem andamento', 'Não invente número de pedido, valor, data, prazo nem nome'],
+  ['Não dá orientação jurídica nova, não fala de honorários e não marca compromisso.',
+    'Não dá orientação técnica nova, não fala de preço e não marca compromisso.'],
+  ['sem dar orientação jurídica sobre o caso dele', 'sem dar orientação técnica sobre o caso dele'],
+  ['sem juridiquês', 'sem termos técnicos'],
+  ['juridiquês', 'termos técnicos'],
+  ['o telefone do advogado', 'o telefone pessoal de alguém da equipe'],
+  ['"levar ao advogado"', '"levar ao gerente"'],
+  ['do INSS ou de outro órgão público', 'de um órgão público'],
+  ['(o processo dele não está na internet)', '(o caso dele não está na internet)'],
+  ['se a causa está ganha ou perdida, se a decisão foi a favor ou contra, se o cliente vai ganhar ou tem chance. Também não confirme quando o cliente diz que já ganhou.',
+    'se o pedido do cliente vai dar certo ou não, se ele tem chance. Também não confirme quando o cliente diz que já conseguiu.'],
+  ['número de processo', 'número de pedido'],
+  ['no manual ou no caso', 'ou no manual'],
+  ['no caso e no manual', 'e no manual'],
+  ['o manual ou o caso respondem', 'o manual responde'],
+  ['aviso de audiência, ', ''],
+  ['o escritório inteiro', 'a empresa inteira'],
+  ['nem a conversa, nem o caso, nem o manual', 'nem a conversa, nem o manual'],
+  [', o que o caso diz)', ')'],
+  [', os exemplos e o caso já respondem', ' e os exemplos já respondem'],
+  ['ficou de enviar a minuta', 'ficou de enviar a proposta'],
+  ['O escritório', 'A empresa'], ['o escritório', 'a empresa'],
+  ['do escritório', 'da empresa'], ['no escritório', 'na empresa'], ['ao escritório', 'à empresa'],
+  ['O ESCRITÓRIO', 'A EMPRESA'], ['DO ESCRITÓRIO', 'DA EMPRESA'], ['NO ESCRITÓRIO', 'NA EMPRESA'],
+  // A CONCORDÂNCIA, depois das trocas: "a empresa está aberta".
+  ['empresa está aberto', 'empresa está aberta'], ['empresa está fechado', 'empresa está fechada'],
+  ['empresa está FECHADO', 'empresa está FECHADA'],
+];
+// AS SEÇÕES QUE SAEM INTEIRAS, do título até a linha em branco: a de quem não
+// tem cadastro pede o CPF para procurar no Vantoro, e sem o Vantoro o Quazar
+// pediria o CPF de todo cliente novo à toa.
+const SECOES_DO_RAMO_ADVOCACIA = ['QUEM NÃO TEM CADASTRO', 'O CASO DO CLIENTE'];
+// AS LINHAS QUE SAEM, depois das trocas: o que ainda fala do caso do Vantoro
+// ou da advocacia não serve numa instalação geral.
+const LINHA_DO_RAMO_ADVOCACIA = /o que a tarefa pede|tarefa pendente|<identificacao>|\bprocesso|andamento|intima[çc]|\bjuiz|tribunal|subs[ií]dio|LegalMail|gov\.br|Serasa|audi[êe]ncia|advoga|advocacia|jur[íi]dic|honor[áa]ri|\bINSS\b|<\/?caso>|\bo caso do cliente\b|O CASO DO CLIENTE/i;
+// O QUE É DO CLIENTE E DA EQUIPE não passa pela troca: o que está dentro
+// destas etiquetas (as mesmas de `semAEtiqueta`).
+const BLOCO_DO_CLIENTE = /<(conversa|exemplos|licoes|notas_aprendidas|manual|mensagens_rapidas|notas_atuais|conversas_para_aprender|caso|identificacao|mensagem|sugestao|pedido)>[\s\S]*?<\/\1>/g;
+
+function trocarNoRamoGeral(texto) {
+  let t = texto;
+  for (const [de, para] of TROCAS_DO_RAMO_GERAL) t = t.split(de).join(para);
+  const saem = [];
+  let naSecao = false;
+  for (const l of t.split('\n')) {
+    if (SECOES_DO_RAMO_ADVOCACIA.some((s) => l.startsWith(s))) { naSecao = true; continue; }
+    if (naSecao) { if (l.trim()) continue; naSecao = false; }
+    if (!LINHA_DO_RAMO_ADVOCACIA.test(l)) saem.push(l);
+  }
+  // As linhas que saíram não deixam buraco: no máximo uma linha em branco.
+  return saem.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+/** O texto da ponte no ramo da instalação. Em 'advocacia', como veio. */
+function noRamo(texto, ramo) {
+  if (ramo !== 'geral' || typeof texto !== 'string') return texto;
+  const blocos = [];
+  const marcado = texto.replace(BLOCO_DO_CLIENTE, (b) => { blocos.push(b); return `\u0000${blocos.length - 1}\u0000`; });
+  return trocarNoRamoGeral(marcado).replace(/\u0000(\d+)\u0000/g, (_, i) => blocos[Number(i)]);
+}
+
+/** O pedido (texto, ou blocos com fotos e PDFs) no ramo da instalação. */
+function pedidoNoRamo(pedido, ramo) {
+  if (ramo !== 'geral') return pedido;
+  if (typeof pedido === 'string') return noRamo(pedido, ramo);
+  if (Array.isArray(pedido)) return pedido.map((b) => (b && b.type === 'text' ? { ...b, text: noRamo(b.text, ramo) } : b));
+  return pedido;
+}
+
 const ROTAS_COM_CACHE_DE_UMA_HORA = new Set(['sugerir', 'noite', 'responde', 'dia', 'ajustar', 'melhorar']);
 
 async function pedirAoClaude(sistema, pedido, extra = {}, { prazoMs = 45000, modelo = COPILOTO_MODELO, rota = 'outra', ferramentas = null } = {}) {
@@ -10696,8 +10821,12 @@ async function pedirAoClaude(sistema, pedido, extra = {}, { prazoMs = 45000, mod
   // telefone) muda de um telefone para outro. Um texto só continua valendo.
   // O sistema do copiloto já vem em duas partes (a fixa e as lições, 01/12),
   // e entra aqui achatado: cada parte com a sua marca de cache.
+  // O RAMO DA INSTALAÇÃO (083): no 'geral', as regras e o pedido saem sem o
+  // jeito de advocacia; no 'advocacia' (o escritório), como sempre.
+  const ramo = await ramoDoZorvin();
   const partes = (Array.isArray(sistema) ? sistema : [sistema]).flat()
-    .filter((x) => String(x || '').trim()).slice(0, 4);
+    .filter((x) => String(x || '').trim()).slice(0, 4).map((t) => noRamo(t, ramo));
+  pedido = pedidoNoRamo(pedido, ramo);
   // A CONVERSA COM A IA, que cresce quando a pesquisa na internet (19/11) para
   // no meio: a Anthropic devolve `pause_turn`, e o pedido vai de novo com a
   // resposta até ali, para ela continuar de onde parou. No máximo duas vezes.
@@ -12335,7 +12464,7 @@ function pedidoDaNoite({ mensagens, marcos = [], departamento, exemplos = [], vo
   linhas.push(primeira
     ? `Esta é a sua primeira mensagem para este cliente nesta noite: apresente-se ("Sou o ${NOME_DO_ASSISTENTE}, assistente virtual do escritório${escritorio ? ` ${escritorio}` : ''}").`
     : 'Você já respondeu este cliente nesta noite: não se apresente de novo. Não repita o que você já disse (quando a equipe volta, o que você já pediu): responda só o que é novo, em uma ou duas frases.');
-  linhas.push('', '<caso>', caso && caso.lido
+  if (!(caso && caso.semVantoro)) linhas.push('', '<caso>', caso && caso.lido
     ? (caso.texto || 'O cadastro foi lido, e não há processo, intimação nem tarefa nele.')
     : `O caso NÃO foi lido (${(caso && caso.motivo) || 'motivo desconhecido'}). Não diga nada sobre o processo: diga que a equipe confere quando voltar.`,
   '</caso>');
@@ -12868,7 +12997,7 @@ const QUAZAR_DIA_REGRAS_VALENDO = [
 /** O caso do cliente no Vantoro. Devolve { lido, texto, contagem, motivo }.
  *  Nunca estoura: sem o caso, o Quazar responde sem ele. */
 async function casoNoVantoro(contato) {
-  if (!VANTORO_URL || !VANTORO_TOKEN) return { lido: false, motivo: 'o Zorvin não está ligado ao Vantoro' };
+  if (!VANTORO_URL || !VANTORO_TOKEN) return { lido: false, semVantoro: true, motivo: 'o Zorvin não está ligado ao Vantoro' };
   if (vantoroEmPausa()) return { lido: false, motivo: 'o Vantoro pediu uma pausa agora' };
   try {
     let id = contato && contato.vantoro_cliente_id ? String(contato.vantoro_cliente_id) : '';
@@ -13539,7 +13668,7 @@ function pedidoDeDia({ mensagens, marcos = [], departamento, exemplos = [], nome
   linhas.push(primeira
     ? 'Esta é a sua primeira mensagem para este cliente. Não se apresente: o escritório está aberto.'
     : 'Você já respondeu este cliente: não repita o que você já disse ou pediu.');
-  linhas.push('', '<caso>', caso && caso.lido
+  if (!(caso && caso.semVantoro)) linhas.push('', '<caso>', caso && caso.lido
     ? (caso.texto || 'O cadastro foi lido, e não há processo, intimação nem tarefa nele.')
     : `O caso NÃO foi lido (${(caso && caso.motivo) || 'motivo desconhecido'}). Não diga nada sobre o processo: diga que a equipe confere.`,
   '</caso>', ...blocoDaIdentificacao(ident));
@@ -15321,7 +15450,7 @@ function pedidoParaQuemEspera({ mensagens, marcos = [], departamento, exemplos =
   linhas.push(primeira
     ? 'Esta é a sua primeira mensagem para este cliente nesta espera. Não se apresente: o escritório está aberto.'
     : 'Você já falou com este cliente nesta espera: não repita o que você já disse ou pediu.');
-  linhas.push('', '<caso>', caso && caso.lido
+  if (!(caso && caso.semVantoro)) linhas.push('', '<caso>', caso && caso.lido
     ? (caso.texto || 'O cadastro foi lido, e não há processo, intimação nem tarefa nele.')
     : `O caso NÃO foi lido (${(caso && caso.motivo) || 'motivo desconhecido'}). Não diga nada sobre o processo: diga que a equipe confere.`,
   '</caso>', ...blocoDaIdentificacao(ident));
