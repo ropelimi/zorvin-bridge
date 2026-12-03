@@ -7677,6 +7677,163 @@ console.log("\n50. A busca pede só o que o painel usa");
       ok("com o motivo técnico à parte", fim && /syntax/i.test(fim.detalhe || ""), fim && fim.detalhe);
       if (t) await t.parar();
     }
+
+    // ---- 51-inst. A INSTALAÇÃO DO ZERO (03/12) ----
+    //
+    // O Zorvin de um cliente novo: o banco inteiro de uma vez, pelo script de
+    // sql/instalacao/, e só com INSTALAR_DO_ZERO=sim num banco sem o Zorvin.
+    // O banco de prova ganha o que um projeto novo da Supabase já traz (o
+    // esquema auth com auth.uid(), o storage, a publicação do tempo real e as
+    // extensões no esquema extensions); sem isso a prova mediria o Postgres
+    // pelado, e não a instalação.
+    {
+      const INSTALACAO = new URL("../sql/instalacao/000-o-zorvin-do-zero.sql", import.meta.url).pathname;
+      const AUTOMATICOS = new URL("../sql/automaticos", import.meta.url).pathname;
+      const comoSupabase = async (b) => {
+        await b.consultar(`
+          create schema if not exists extensions;
+          create schema if not exists auth;
+          create table if not exists auth.users (id uuid primary key default gen_random_uuid(), email text,
+            raw_user_meta_data jsonb default '{}', raw_app_meta_data jsonb default '{}',
+            created_at timestamptz default now(), banned_until timestamptz);
+          create or replace function auth.uid() returns uuid language sql stable
+            as $f$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $f$;
+          create or replace function auth.role() returns text language sql stable
+            as $f$ select nullif(current_setting('request.jwt.claim.role', true), '') $f$;
+          create or replace function auth.jwt() returns jsonb language sql stable
+            as $f$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $f$;
+          create schema if not exists storage;
+          create table if not exists storage.buckets (id text primary key, name text, public boolean,
+            file_size_limit bigint, allowed_mime_types text[]);
+          create table if not exists storage.objects (id uuid primary key default gen_random_uuid(),
+            bucket_id text, name text, owner uuid, metadata jsonb);
+          alter table storage.objects enable row level security;
+          do $p$ begin if not exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+            then create publication supabase_realtime; end if; end $p$;
+          grant usage on schema public, extensions, auth, storage to anon, authenticated, service_role;`);
+        await b.consultar(`alter database ${new URL(b.url).pathname.slice(1)} set search_path = public, extensions`);
+      };
+      const linhas = async (b, sql, args) => (await b.consultar(sql, args)).rows;
+      const umValor = async (b, sql, args) => Object.values((await linhas(b, sql, args))[0] || {})[0];
+
+      // 51-inst-a. num banco vazio, com a variável: instala tudo, e anota
+      {
+        const b = await bancoNovo();
+        await comoSupabase(b);
+        const t = await pontOuNada(b, AUTOMATICOS,
+          { SCRIPTS_AUTOMATICOS: "aplicar", INSTALAR_DO_ZERO: "sim", SCRIPTS_INSTALACAO: INSTALACAO }, COMO_ADMIN);
+        for (let i = 0; i < 200 && t && !/INSTALEI O ZORVIN|INSTALAÇÃO DO ZERO FALHOU/.test(t.registro.join("")); i++) await espera(100);
+        const fim = t ? await desfechoDe(t) : null;
+        ok("a instalação do zero roda num banco vazio, e o log diz", t && /INSTALEI O ZORVIN DO ZERO/.test(t.registro.join("")),
+           t && t.registro.join("").slice(-800));
+        ok("e a rodada termina em dia, sem script pendente", fim && fim.situacao === "em_dia", JSON.stringify(fim && { s: fim.situacao, m: fim.mensagem }));
+        ok("a janela diz até qual script a instalação vai", fim && fim.instalacao && fim.instalacao.inclui_ate >= 81,
+           JSON.stringify(fim && fim.instalacao));
+        const aut = fs.readdirSync(AUTOMATICOS).filter((n) => /^\d+-.*\.sql$/.test(n));
+        const anotados = await linhas(b, "select nome, origem from public.zorvin_scripts_aplicados order by nome");
+        ok("cada script automático que ela já contém fica anotado como da instalação, e a própria instalação também",
+           anotados.length === aut.length + 1 && anotados.every((r) => r.origem === "instalacao")
+             && anotados.some((r) => r.nome === "instalacao/000-o-zorvin-do-zero.sql"),
+           `${anotados.length} anotados para ${aut.length} na pasta`);
+        ok("o banco ganha as tabelas do Zorvin", Number(await umValor(b, "select count(*) from pg_tables where schemaname = 'public'")) >= 58);
+        ok("e as funções e as regras de acesso",
+           Number(await umValor(b, "select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'")) >= 100
+             && Number(await umValor(b, "select count(*) from pg_policies where schemaname = 'public'")) >= 100);
+        // A primeira conta nasce administradora (o gatilho do 001), e a segunda não.
+        await b.consultar(`insert into auth.users (id, email) values
+          ('00000000-0000-0000-0000-0000000000a1', 'dona@empresa.com'), ('00000000-0000-0000-0000-0000000000a2', 'ana@empresa.com')`);
+        const gente = await linhas(b, "select id::text, admin from public.usuarios order by id");
+        ok("a primeira conta nasce administradora, e a segunda não",
+           gente.length === 2 && gente[0].admin === true && gente[1].admin === false, JSON.stringify(gente));
+        // Uma mensagem de cliente cai em "Novos", com protocolo, e na fila de espera.
+        await b.consultar(`
+          insert into public.departamentos (nome, slug) values ('Atendimento', 'atendimento');
+          insert into public.advogados (nome, numero, instancia, departamento_id) select 'Loja', '5511999990000', 'loja', id from public.departamentos;
+          insert into public.contatos (numero, nome) values ('5511988887777', 'Cliente de prova');
+          insert into public.conversas (advogado_id, contato_id) select a.id, c.id from public.advogados a, public.contatos c;
+          insert into public.mensagens (conversa_id, origem, tipo, texto, id_uazapi)
+            select id, 'contato', 'texto', 'Oi', 'inst-1' from public.conversas;`);
+        const cv = (await linhas(b, "select situacao, protocolo is not null as protocolo, esperando_desde is not null as espera, nao_lidas from public.conversas"))[0];
+        ok("a mensagem do cliente cai em Novos, com protocolo, não lida e na fila de espera",
+           cv && cv.situacao === "aguardando" && cv.protocolo && cv.espera && cv.nao_lidas === 1, JSON.stringify(cv));
+        // Quem entrou pelo painel conta as abas (a régua 4: no papel de quem atende).
+        const abas = await linhas(b, `select set_config('role', 'authenticated', true),
+          set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true),
+          public.zorvin_contar_situacoes((select id from public.advogados)) as abas`).catch((e) => [{ abas: String(e.message) }]);
+        ok("e quem administra conta as abas, no papel de quem entrou pelo painel",
+           abas[0] && abas[0].abas && abas[0].abas.aguardando === 1, JSON.stringify(abas[0] && abas[0].abas));
+        ok("quem não entrou não alcança as conversas",
+           await umValor(b, "select has_table_privilege('anon', 'public.conversas', 'select')") === false);
+        ok("os assuntos do Já tratei nascem genéricos, com o OUTROS no fim",
+           JSON.stringify((await linhas(b, "select nome from public.zorvin_assuntos order by ordem")).map((r) => r.nome))
+             === JSON.stringify(["DÚVIDAS TRATADAS", "PROPAGANDA", "SEM RETORNO DO CLIENTE", "OUTROS"]));
+        if (t) await t.parar();
+
+        // 51-inst-b. a ponte subindo de novo, com a variável ainda lá: não instala de novo
+        const t2 = await pontOuNada(b, AUTOMATICOS,
+          { SCRIPTS_AUTOMATICOS: "aplicar", INSTALAR_DO_ZERO: "sim", SCRIPTS_INSTALACAO: INSTALACAO }, COMO_ADMIN);
+        const fim2 = t2 ? await desfechoDe(t2) : null;
+        ok("subindo de novo com a variável, não instala outra vez, e diz que ela pode sair",
+           t2 && !/INSTALEI O ZORVIN/.test(t2.registro.join("")) && /já tem o Zorvin/.test(t2.registro.join(""))
+             && fim2 && fim2.situacao === "em_dia",
+           t2 && t2.registro.join("").slice(-500));
+        if (t2) await t2.parar();
+      }
+
+      // 51-inst-c. o banco que já tem o Zorvin (o do escritório): nada acontece
+      {
+        const b = await bancoNovo();
+        await comoSupabase(b);
+        await b.consultar("create table public.conversas (id uuid primary key); create table public.marca_do_escritorio (n int);");
+        const t = await pontOuNada(b, pastaCom({ "001-qualquer.sql": "create table marca_c (n int);" }),
+          { SCRIPTS_AUTOMATICOS: "aplicar", INSTALAR_DO_ZERO: "sim", SCRIPTS_INSTALACAO: INSTALACAO }, COMO_ADMIN);
+        const fim = t ? await desfechoDe(t) : null;
+        ok("no banco que já tem o Zorvin, a instalação não roda, nem com a variável",
+           t && !/INSTALEI O ZORVIN/.test(t.registro.join("")) && !(await b.temTabela("mensagens")),
+           t && t.registro.join("").slice(-500));
+        ok("e a guarda de sempre continua valendo (sem registro, sem marco: nada roda)",
+           fim && fim.situacao === "sem_marco" && !(await b.temTabela("marca_c")), JSON.stringify(fim && fim.situacao));
+        if (t) await t.parar();
+      }
+
+      // 51-inst-d. sem a variável, um banco vazio NÃO é instalado
+      {
+        const b = await bancoNovo();
+        await comoSupabase(b);
+        const t = await pontOuNada(b, pastaCom({ "001-qualquer.sql": "create table marca_d (n int);" }),
+          { SCRIPTS_AUTOMATICOS: "aplicar", SCRIPTS_INSTALACAO: INSTALACAO }, COMO_ADMIN);
+        ok("sem INSTALAR_DO_ZERO, o banco vazio não é instalado", t && !(await b.temTabela("conversas")) && await b.temTabela("marca_d"));
+        if (t) await t.parar();
+      }
+
+      // 51-inst-e. no modo conferir, nada é escrito
+      {
+        const b = await bancoNovo();
+        await comoSupabase(b);
+        const t = await pontOuNada(b, pastaCom({ "001-qualquer.sql": "create table marca_e (n int);" }),
+          { INSTALAR_DO_ZERO: "sim", SCRIPTS_INSTALACAO: INSTALACAO }, COMO_ADMIN);
+        ok("no modo conferir, a instalação só é dita, e nada é criado",
+           t && /eu instalaria o Zorvin do zero/.test(t.registro.join("")) && !(await b.temTabela("conversas")));
+        if (t) await t.parar();
+      }
+
+      // 51-inst-f. a instalação que quebra no meio é desfeita inteira
+      {
+        const b = await bancoNovo();
+        await comoSupabase(b);
+        const quebrada = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "inst-")), "000-o-zorvin-do-zero.sql");
+        fs.writeFileSync(quebrada, "-- inclui-ate: 001\ncreate table public.conversas (id uuid);\nisto nao e sql;\nselect 1;\n");
+        const t = await pontOuNada(b, pastaCom({ "001-qualquer.sql": "create table marca_f (n int);" }),
+          { SCRIPTS_AUTOMATICOS: "aplicar", INSTALAR_DO_ZERO: "sim", SCRIPTS_INSTALACAO: quebrada }, COMO_ADMIN);
+        for (let i = 0; i < 50 && t && !/FALHOU/.test(t.registro.join("")); i++) await espera(100);
+        const fim = t ? await desfechoDe(t) : null;
+        ok("a instalação que quebra é desfeita inteira, e a janela diz que falhou",
+           fim && fim.situacao === "falhou" && /instalação do zero falhou/i.test(fim.mensagem)
+             && !(await b.temTabela("conversas")) && !(await b.temTabela("marca_f")),
+           JSON.stringify(fim && { s: fim.situacao, m: fim.mensagem }));
+        if (t) await t.parar();
+      }
+    }
   }
 }
 
