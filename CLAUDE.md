@@ -65,6 +65,10 @@ Variáveis de ambiente (no Render):
   o jeito recomendado: senha com `@`, `#`, `/` ou `?` escrita crua dentro do
   endereço o parte no lugar errado.
 - `SCRIPTS_AUTOMATICOS` — `conferir` (padrão) ou `aplicar`. **Opcional.**
+- `INSTALAR_DO_ZERO` — `sim` faz a ponte montar o banco inteiro de um **cliente
+  novo**, num projeto da Supabase vazio, pelo `sql/instalacao/`. **Só num banco
+  sem o Zorvin**: no do escritório ela nunca é posta, e se fosse, nada
+  aconteceria. Ver "A instalação do zero (03/12)".
 - `SCRIPTS_RODADOS_A_MAO` — o número do último script de `sql/automaticos/` que
   já foi colado à mão (ex.: `020`). **Só vale na primeira vez**, com a tabela de
   controle vazia. Ver "O marco" abaixo.
@@ -1564,6 +1568,58 @@ scripts colados à mão antes de a ponte aplicar sozinha (001 a 020)"**.
 banco se MEDE antes de virar configuração.** A consulta custou uma colada; o
 palpite custaria dois scripts sumidos sem nenhum aviso — a armadilha nº 2 com
 outra roupa, no lugar onde ninguém olharia de novo.
+
+## A instalação do zero (03/12)
+
+Pedido do Rodrigo: *"Chegou a hora de preparar o Zorvin para também ser
+comercializado, sem perder todo o trabalho que já foi desenvolvido … Dá para
+fazermos isso sem comprometer os dados?"* Decidido com ele: **cada cliente tem
+a sua instalação** (o seu projeto da Supabase, a sua ponte e o seu painel na
+Render, a sua instância da Uazapi), com o mesmo código; o banco do escritório
+não é dividido nem tocado. **O primeiro passo é o banco do zero**, e quem
+instala é ele, com a ajuda de uma sessão nova do Claude Code por cliente.
+
+**O que faltava:** um banco vazio não virava Zorvin. Os 55 scripts de `sql/`
+são a história do escritório, e partes do banco foram feitas à mão (o gatilho
+da prévia e das não lidas, colunas como `arquivada`).
+
+**`sql/instalacao/000-o-zorvin-do-zero.sql`** é a estrutura do banco do
+escritório **lida do catálogo** (`a-estrutura-do-banco.sql`, só leitura, pelo
+token da Supabase só de leitura) e montada por `montar.mjs`, mais as sementes
+genéricas (`as-sementes.sql`): as palavras da casa, um manual do Quazar para
+"a empresa", os quatro assuntos que o próprio Zorvin usa (DÚVIDAS TRATADAS,
+PROPAGANDA, SEM RETORNO DO CLIENTE e OUTROS) e os feriados nacionais até 2028.
+**Nenhuma linha de dado do escritório.** Ficam de fora a tabela de controle
+dos scripts (a ponte a cria antes) e o privilégio MAINTAIN (do Postgres 17;
+ninguém do painel faz manutenção de tabela).
+
+**Conferido em 03/12, num Postgres 16 com o que a Supabase traz:** a estrutura
+montada, lida pela mesma consulta, é **igual** à do escritório nas 1.134 peças;
+as 106 funções passam com a conferência do corpo ligada; a primeira conta nasce
+administradora e a segunda não; a mensagem do cliente cai em "Novos" com
+protocolo, não lida e na fila de espera; e as abas, a busca e a regra de quem
+administra respondem no papel de quem entrou.
+
+**A ponte** (`instalarDoZero`, em `rodarOsScripts`): com
+`SCRIPTS_AUTOMATICOS=aplicar` e `INSTALAR_DO_ZERO=sim`, num banco **sem**
+`conversas` e sem registro de script, roda o script numa transação só, anota
+a instalação e os automáticos até o `inclui-ate` com `origem = 'instalacao'`,
+e segue a rodada de sempre (os de número maior rodam por cima). Num banco com
+o Zorvin, diz que a variável pode sair e não faz nada; no modo `conferir`, só
+diz. **O próprio script estoura se `conversas` existir**, a terceira trava.
+A janela de scripts ganhou `instalacao` (`inclui_ate`, `anotados`).
+
+**Regenerar** quando houver muitos automáticos depois do `inclui-ate` (ver o
+LEIA-ME da pasta). Não é obrigatório: os novos rodam por cima da instalação.
+
+Prova: seção 51-inst (a instalação num banco vazio, a ponte subindo de novo, o
+banco que já tem o Zorvin, sem a variável, o modo conferir e a instalação que
+quebra no meio).
+
+**O que vem depois, na ordem combinada:** a marca configurável (nome, logo e
+cores no lugar de "Ropelimi"), os textos e o Quazar sem o jeito de advocacia,
+as funções só do escritório desligadas por padrão, e o passo a passo de
+instalação de um cliente.
 
 ## A equipe sem Vantoro — a mesma tela, outra fonte
 

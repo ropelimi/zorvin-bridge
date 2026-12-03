@@ -17229,6 +17229,31 @@ const MARCO_A_MAO = String(process.env.SCRIPTS_RODADOS_A_MAO || '').trim();
 const PASTA_DOS_SCRIPTS = String(process.env.SCRIPTS_PASTA || '').trim()
   || require('path').join(__dirname, 'sql', 'automaticos');
 
+// A INSTALAÇÃO DO ZERO (03/12), para o Zorvin de um cliente novo: o banco
+// inteiro de uma vez, em vez de 81 scripts que supõem a história do
+// escritório. Ver sql/instalacao/LEIA-ME.md.
+//
+// DUAS TRAVAS, e as duas são de propósito. A instalação só roda com
+// `INSTALAR_DO_ZERO=sim` na Render — ninguém a liga por acaso — E num banco
+// SEM o Zorvin (sem `conversas`) e sem registro de script nenhum. O próprio
+// script tem uma terceira, que estoura se `conversas` existir. No banco do
+// escritório nada disso roda: lá a variável não existe, e o banco tem o
+// Zorvin e o registro.
+//
+// `SCRIPTS_INSTALACAO` existe para a bancada, como `SCRIPTS_PASTA`.
+const INSTALAR_DO_ZERO = String(process.env.INSTALAR_DO_ZERO || '').trim().toLowerCase() === 'sim';
+const ARQUIVO_DA_INSTALACAO = String(process.env.SCRIPTS_INSTALACAO || '').trim()
+  || require('path').join(__dirname, 'sql', 'instalacao', '000-o-zorvin-do-zero.sql');
+
+/** O script da instalação e até qual script automático ele já contém. */
+function lerAInstalacao() {
+  const corpo = require('fs').readFileSync(ARQUIVO_DA_INSTALACAO, 'utf8');
+  const m = /^--\s*inclui-ate:\s*(\d+)\s*$/m.exec(corpo.split('\n')[0] || '');
+  if (!m) throw new Error(`${require('path').basename(ARQUIVO_DA_INSTALACAO)} não diz na primeira linha até qual script ele vai (-- inclui-ate: NNN)`);
+  return { nome: `instalacao/${require('path').basename(ARQUIVO_DA_INSTALACAO)}`, corpo,
+    impressao: impressaoDigital(corpo), incluiAte: Number(m[1]) };
+}
+
 // TENTAR DE NOVO, E QUANDO.
 //
 // Dois desfechos se resolvem sozinhos com o tempo, e esperar a próxima
@@ -17273,6 +17298,7 @@ let estadoDosScripts = {
   pendentes: [],
   nesta_subida: [],
   marco: null,
+  instalacao: null,
   aplicados: [],
   alertas: [],
   proxima_tentativa: null,
@@ -17564,6 +17590,42 @@ function conferenciaPreocupa(conferencia) {
         || /^\s*rode o script/i.test(v)))));
 }
 
+// INSTALA O ZORVIN DO ZERO, NUMA TRANSAÇÃO SÓ: o script inteiro e a anotação
+// dele e dos automáticos que ele já contém. Ou o banco fica com tudo, ou com
+// nada — meia instalação seria um banco que nenhum arquivo descreve.
+async function instalarDoZero(cliente, arquivos) {
+  let inst;
+  try { inst = lerAInstalacao(); } catch (erro) { return { ok: false, erro: erro.message }; }
+  const contidos = arquivos.filter((a) => {
+    const p = prefixoDoScript(a.nome);
+    return p !== null && Number(p) <= inst.incluiAte;
+  });
+  const comecou = Date.now();
+  await cliente.query('begin');
+  try {
+    const resposta = await cliente.query(inst.corpo);
+    const conferencia = conferenciaDe(resposta);
+    const anotar = (nome, impressao, conf, tempo) => cliente.query(
+      `insert into public.zorvin_scripts_aplicados (nome, impressao, tempo_ms, sucesso, erro, origem, conferencia)
+       values ($1, $2, $3, true, null, 'instalacao', $4)
+       on conflict (nome) do update set impressao = excluded.impressao, aplicado_em = now(),
+         tempo_ms = excluded.tempo_ms, sucesso = true, erro = null, origem = 'instalacao', conferencia = excluded.conferencia`,
+      [nome, impressao, tempo, conf === null ? null : JSON.stringify(conf)]);
+    await anotar(inst.nome, inst.impressao, conferencia, Date.now() - comecou);
+    for (const a of contidos) await anotar(a.nome, a.impressao, null, null);
+    await cliente.query('commit');
+    console.log(`Scripts automáticos: INSTALEI O ZORVIN DO ZERO em ${Date.now() - comecou} ms `
+      + `(${inst.nome}, que já contém os scripts até o ${String(inst.incluiAte).padStart(3, '0')}). `
+      + `Anotei ${contidos.length} script(s) automático(s) como aplicados pela instalação.`);
+    return { ok: true, incluiAte: inst.incluiAte, anotados: contidos.map((a) => a.nome) };
+  } catch (erro) {
+    try { await cliente.query('rollback'); } catch (_e) { /* já abortada */ }
+    const motivo = `${erro.message}${erro.code ? ` (${erro.code})` : ''}`;
+    console.error(`Scripts automáticos: A INSTALAÇÃO DO ZERO FALHOU, e foi desfeita inteira: ${motivo}`);
+    return { ok: false, erro: motivo };
+  }
+}
+
 async function temOZorvin(cliente) {
   const { rows } = await cliente.query("select to_regclass('public.conversas') is not null as tem");
   return Boolean(rows[0] && rows[0].tem);
@@ -17610,7 +17672,7 @@ async function aplicarOsScriptsDoBanco() {
   // voltar: apagada depois, quem perguntasse no meio leria "em dia" ao lado de
   // uma próxima tentativa marcada — duas respostas contrárias na mesma janela.
   mudarEstado({ situacao: 'rodando', mensagem: 'A ponte está conferindo o banco agora.',
-    na_pasta: arquivos.map((a) => a.nome), nesta_subida: [], pendentes: [], detalhe: '', marco: null,
+    na_pasta: arquivos.map((a) => a.nome), nesta_subida: [], pendentes: [], detalhe: '', marco: null, instalacao: null,
     proxima_tentativa: null });
 
   const end = lerEnderecoDoBanco(BANCO_DIRETO, SENHA_DO_BANCO);
@@ -17723,9 +17785,33 @@ async function rodarOsScripts(cliente, arquivos, querAplicar, concluir) {
     if (String(erro.code) !== '42P01') throw erro;
   }
 
+  // ---- a instalação do zero — só com a variável, num banco sem o Zorvin
+  let temHistorico = [...jaAplicados.values()].some((r) => r.sucesso === true);
+  if (INSTALAR_DO_ZERO) {
+    const jaTemOZorvin = temHistorico || await temOZorvin(cliente);
+    if (jaTemOZorvin) {
+      console.log('Scripts automáticos: INSTALAR_DO_ZERO=sim, mas este banco já tem o Zorvin. '
+        + 'Não instalei nada — e a variável pode sair da Render.');
+    } else if (!querAplicar) {
+      console.log('Scripts automáticos: com o modo "aplicar", eu instalaria o Zorvin do zero neste banco vazio.');
+    } else {
+      const feito = await instalarDoZero(cliente, arquivos);
+      if (!feito.ok) {
+        concluir({ situacao: 'falhou', mensagem: `A instalação do zero falhou, e nada ficou pela metade: ${feito.erro}`,
+          detalhe: feito.erro });
+        return null;
+      }
+      for (const nome of feito.anotados) {
+        const a = arquivos.find((x) => x.nome === nome);
+        jaAplicados.set(nome, { nome, impressao: a.impressao, sucesso: true });
+      }
+      temHistorico = true;
+      concluir({ instalacao: { inclui_ate: feito.incluiAte, anotados: feito.anotados.length } });
+    }
+  }
+
   // ---- o marco e a guarda — só quando o banco nunca registrou nada
   let marcoDaRodada = null;
-  const temHistorico = [...jaAplicados.values()].some((r) => r.sucesso === true);
   if (!temHistorico && MARCO_A_MAO) {
     const marco = lerOMarco(MARCO_A_MAO, arquivos);
     if (marco.erro) {
