@@ -55,6 +55,8 @@ Variáveis de ambiente (no Render):
   `VANTORO_ACORDADO_DOMINGO` — a janela em que a ponte mantém o Vantoro
   acordado (padrão: das 7h às 20h, sábado sim, domingo não). **Opcionais.** Ver
   "A prova da janela do Vantoro reprovava todo domingo (01/11)".
+- `PAINEL_ORIGEM` — o endereço do painel, para a ponte só aceitar pedidos de
+  lá. **Opcional: sem ela, aceita qualquer origem.**
 - `DATABASE_URL` — o endereço do **Session Pooler** do Supabase, para a ponte
   aplicar sozinha os scripts de `sql/automaticos/`. **Opcional: sem ela, tudo
   como antes** e as mudanças de banco continuam sendo coladas à mão. Ver "Os
@@ -1619,8 +1621,16 @@ quebra no meio).
 **O que vem depois, na ordem combinada:** ~~os textos e o Quazar sem o jeito de
 advocacia~~ (feito: ver "O ramo da instalação (script 083, 03/12)", logo
 abaixo), ~~as funções só do escritório desligadas por padrão~~ (feito: ver "A
-faxina só onde se escolhe (script 084, 03/12)"), e o passo a passo de
-instalação de um cliente.
+faxina só onde se escolhe (script 084, 03/12)"), e ~~o passo a passo de
+instalação de um cliente~~ (feito: `INSTALAR-UM-CLIENTE.md`, na raiz deste
+repositório, 03/12). Ele diz o que o Rodrigo faz em cada site (a Supabase, a
+ponte e o painel na Render, a primeira conta, a Uazapi), as variáveis de cada
+serviço, o que a sessão do Claude confere pelo conector do cliente, e o que
+ainda vai pelo conector por falta de tela (o telefone e o token dele, o nome da
+empresa, a chave da faxina). **Ao mudar uma variável de ambiente ou um passo da
+instalação, mude o guia junto.** Duas variáveis que faltavam nas listas e o
+guia diz: `VITE_BRIDGE_URL` no painel (sem ela, nada do painel fala com a
+ponte) e `PAINEL_ORIGEM` na ponte (opcional).
 
 **A marca NÃO muda, e é decisão do Rodrigo (03/12):** *"A marca sempre será
 Ropelimi Zorvin, porque é o nome do sistema. Assim como Quazar, que não deve

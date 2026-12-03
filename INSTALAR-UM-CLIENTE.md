@@ -1,0 +1,218 @@
+# Instalar o Zorvin de um cliente novo
+
+> O passo a passo para montar o Ropelimi Zorvin de outra empresa. Escrito para
+> o Rodrigo (o que ele faz no navegador) e para a sessão do Claude Code que o
+> ajuda em cada cliente (o que ela confere).
+
+**O banco do escritório não é tocado em momento nenhum.** Cada cliente tem os
+seus próprios serviços: o projeto da Supabase, a ponte e o painel na Render, e
+uma instância da Uazapi por telefone. O código é o mesmo para todos.
+
+**A marca não muda:** é sempre Ropelimi Zorvin, e o assistente é sempre o
+Quazar. O que muda por cliente é o que eles dizem.
+
+**Nenhuma senha, token ou chave vai para o chat.** Cada valor é copiado de um
+site e colado direto no campo de outro (quase sempre na Render). A sessão do
+Claude pergunta só se já foi feito, nunca o valor.
+
+## O que o cliente recebe sem fazer nada
+
+A primeira subida da ponte monta o banco inteiro sozinha, pelo
+`sql/instalacao/000-o-zorvin-do-zero.sql` (ver o `LEIA-ME.md` da pasta). Ela
+cria:
+
+- as tabelas, as regras de acesso e as funções;
+- o tempo real (as mensagens aparecem sem recarregar);
+- os depósitos de arquivos (`anexos` e `avatares`);
+- as sementes genéricas:
+  - a palavra "telefone" no lugar de "advogado";
+  - um manual do Quazar para "a empresa";
+  - os assuntos do Finalizar;
+  - os feriados nacionais até 2028.
+
+**Já vem desligado tudo o que é do jeito do escritório:**
+
+- o Vantoro;
+- o jeito de advocacia nas regras do Quazar (script 083);
+- a faxina do Quazar (script 084);
+- a resposta fora do horário, a distribuição e o Quazar respondendo sozinho.
+  Esses têm uma chave por departamento ou por telefone, e todas nascem
+  desligadas.
+
+Não há tabela para criar nem SQL para colar.
+
+## Antes de começar
+
+Uma lista do que o cliente precisa ter, cada coisa numa conta DELE:
+
+| o quê | onde | para quê |
+|---|---|---|
+| uma conta na Supabase | supabase.com | o banco e o login |
+| uma conta na Render | render.com | a ponte e o painel |
+| uma instância da Uazapi por telefone de WhatsApp | o servidor da Uazapi | ligar cada WhatsApp ao Zorvin |
+| (opcional) uma chave da Anthropic | console.anthropic.com | o Quazar |
+| (opcional) uma chave do Groq | console.groq.com | transcrever os áudios |
+| (opcional) uma chave da ElevenLabs | elevenlabs.io | a voz do Quazar |
+
+**Sobre a conta da Render:** a franquia gratuita é de 750 horas por mês para a
+conta inteira. A ponte dorme depois de 15 minutos sem uso, e acorda com a
+mensagem seguinte. Para não dormir, o plano Starter da ponte custa US$ 7 por
+mês (ver "A ponte dorme à noite" no CLAUDE.md). O painel é um site estático e
+não conta horas.
+
+## Passo 1 — o projeto da Supabase
+
+1. **Novo projeto**, na região **South America (São Paulo)**. Guarde a senha do
+   banco num lugar seguro (ela vai para a Render no passo 2).
+2. **Authentication → Sign In / Providers → Email**: desligue **Confirm
+   email**. O Zorvin não manda e-mail de confirmação, e com isso ligado
+   ninguém entraria.
+3. Deixe aberta a página **Connect** (botão no alto do projeto) e
+   **Project Settings → API**. Os valores do passo 2 saem dali.
+
+Não rode nenhum SQL. O banco fica vazio até a ponte subir.
+
+## Passo 2 — a ponte na Render
+
+**New → Web Service**, ligado ao repositório `ropelimi/zorvin-bridge`:
+
+| campo | valor |
+|---|---|
+| Branch | `main` |
+| Build Command | `npm install` |
+| Start Command | `npm start` |
+| Instance Type | Free (ou Starter, para não dormir) |
+
+**Environment**, uma variável por linha:
+
+| variável | de onde vem |
+|---|---|
+| `SUPABASE_URL` | Project Settings → API → Project URL |
+| `SUPABASE_SERVICE_KEY` | Project Settings → API → a chave **service_role** (secreta) |
+| `SUPABASE_JWT_SECRET` | Project Settings → API → JWT Secret (opcional, mas recomendado: deixa o login funcionando se o serviço de login da Supabase cair) |
+| `DATABASE_URL` | Connect → **Session pooler** (não a "Direct connection", que a Render não alcança). Pode colar como vem, com `[YOUR-PASSWORD]` dentro |
+| `DATABASE_PASSWORD` | a senha do banco do passo 1 |
+| `SCRIPTS_AUTOMATICOS` | `aplicar` |
+| `INSTALAR_DO_ZERO` | `sim` |
+| `IMPORT_TOKEN` | uma senha forte inventada na hora (protege as portas de manutenção) |
+
+Salve. A primeira subida leva alguns minutos e monta o banco.
+
+**Conferir:** no log da Render aparece a instalação do zero, e depois a rodada
+dos scripts. Abrindo o endereço da ponte (`https://<nome>.onrender.com`), a
+página diz `Zorvin bridge online`. Copie esse endereço: ele vai no passo 3 e no
+passo 5.
+
+**Depois de a primeira subida dar certo**, `INSTALAR_DO_ZERO` pode sair (num
+banco que já tem o Zorvin ela não faz nada, e o log diz isso).
+
+## Passo 3 — o painel na Render
+
+**New → Static Site**, ligado ao repositório `ropelimi/zorvin-painel`:
+
+| campo | valor |
+|---|---|
+| Branch | `main` |
+| Build Command | `npm install && npm run build` |
+| Publish Directory | `dist` |
+
+**Environment:**
+
+| variável | valor |
+|---|---|
+| `VITE_SUPABASE_URL` | a mesma `SUPABASE_URL` da ponte |
+| `VITE_SUPABASE_ANON_KEY` | Project Settings → API → a chave **anon** (pública) |
+| `VITE_BRIDGE_URL` | o endereço da ponte, sem barra no fim |
+| `VITE_VANTORO` | `desligado` (o cliente não tem Vantoro) |
+
+Na ponte, acrescente `PAINEL_ORIGEM` com o endereço do painel
+(`https://<nome>.onrender.com`, sem barra no fim). É opcional: sem ela a ponte
+aceita qualquer origem.
+
+**Atenção à ordem:** o painel grava as variáveis na hora de montar. Variável
+posta depois só vale com uma publicação nova do painel.
+
+## Passo 4 — a primeira conta, que administra
+
+1. Supabase → **Authentication → Users → Add user**: o e-mail e a senha de
+   quem vai administrar o Zorvin do cliente. Marque **Auto Confirm User**.
+2. Entre no painel com esse e-mail e essa senha.
+
+**A primeira conta do banco nasce administradora** (script 001). As outras
+pessoas da equipe são cadastradas pelo próprio painel: Departamentos e acessos
+→ Atendentes → **Adicionar pessoa**, onde também se marca quem administra e o
+que cada um vê.
+
+## Passo 5 — os telefones (a Uazapi)
+
+**Na Uazapi**, para cada telefone de WhatsApp:
+
+1. crie a instância e leia o QR Code no celular dessa linha;
+2. em **Webhook**, ponha `https://<ponte>.onrender.com/webhook`, com os eventos
+   de mensagens (`messages`), de atualização de mensagens (`messages_update`) e
+   de presença (`presence`). **Desligue** "excluir mensagens enviadas pela
+   API", se a Uazapi oferecer: a ponte precisa do eco para confirmar o envio.
+
+**No Zorvin**, o telefone entra no banco, porque ainda não há tela para
+cadastrar a linha. Quem faz é a sessão do Claude, pelo conector da Supabase
+**do cliente**, com estes dados:
+
+- o nome que aparece na barra;
+- o número com DDI e DDD, só dígitos (ex.: `5511999998888`);
+- o nome da instância;
+- o servidor da Uazapi.
+
+**O token da instância nunca passa pelo chat.** A sessão cria a linha sem ele,
+e o Rodrigo cola o token direto na Supabase (Table Editor → `advogados` →
+coluna `token`).
+
+Os departamentos se criam pelo painel (Departamentos e acessos), e cada
+telefone é posto no seu departamento ali mesmo.
+
+## Passo 6 — o que se liga depois, se o cliente quiser
+
+| o quê | como |
+|---|---|
+| o nome da empresa, com que o Quazar se apresenta à noite | `update zorvin_copiloto set nome_do_escritorio = '…' where true;` pelo conector |
+| o Quazar (sugerir, melhorar, resumir) | `ANTHROPIC_API_KEY` na ponte |
+| transcrever os áudios | `GROQ_API_KEY` na ponte |
+| a voz do Quazar | `ELEVENLABS_API_KEY` na ponte, e a voz escolhida em Departamentos e acessos → Quazar |
+| o manual do Quazar, do jeito da empresa | Departamentos e acessos → Quazar |
+| a resposta fora do horário e o Quazar à noite | Departamentos e acessos → Fora do horário, por departamento |
+| a distribuição das conversas novas | Departamentos e acessos → Distribuição |
+| a faxina do Quazar (finalizar sozinho o que parou) | `update zorvin_copiloto set faxina = true where true;` pelo conector (script 084) |
+| as palavras da casa ("telefone", "advogado", "corretor"…) | Departamentos e acessos → Departamentos e telefones |
+
+## Para a sessão do Claude Code que ajuda a instalar
+
+- **Comece numa sessão nova**, com o conector da Supabase apontado para o
+  projeto DO CLIENTE. Antes de rodar qualquer SQL, confira com
+  `select count(*) from public.conversas` que é um banco novo (o do escritório
+  tem milhares de conversas). Nunca rode nada no projeto do escritório
+  (`xnhcffdlbggihbvpifcf`) durante uma instalação.
+- **Não peça valor de chave, senha ou token no chat.** Pergunte só se foi
+  colado, e confira pelo efeito: a página da ponte, o log, a aba Atualizações
+  do banco do painel.
+- **Conferências depois do passo 2**:
+  - `select origem, count(*) from zorvin_scripts_aplicados group by 1;`: as
+    linhas `instalacao` são as que a instalação já contém (até o `inclui-ate`),
+    e as de número maior rodaram por cima, na mesma subida;
+  - `select ramo, faxina from zorvin_copiloto;` tem de dizer `geral` e
+    `false`;
+  - `select singular from zorvin_palavras;` tem de dizer `telefone`.
+- **O telefone** (passo 5), pelo conector do cliente:
+
+  ```sql
+  insert into public.advogados (nome, numero, instancia, servidor)
+  values ('Atendimento', '5511999998888', 'nome-da-instancia', 'https://<servidor>.uazapi.com')
+  returning id;
+  ```
+
+  O token fica para o Rodrigo colar no Table Editor.
+- **Uma publicação vale para todos os clientes.** Os serviços de cada cliente
+  apontam para o mesmo `main`, e a Render publica sozinha em cada um. Um script
+  novo de `sql/automaticos/` roda no banco de cada cliente na subida, e por isso
+  tem de servir a um banco sem os dados do escritório (as guardas de sempre, a
+  regra 5 do LEIA-ME da pasta).
+- **O que ainda não tem tela**, e por isso vai pelo conector: o telefone (e o
+  token dele), o nome da empresa e a chave da faxina.
