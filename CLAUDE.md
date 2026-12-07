@@ -7037,6 +7037,34 @@ regra nas três formas.
 Prova: seção 167, dentro da 166 (um dia, novembro, sete dias, o mês até um
 dia, quem atende e rodar de novo).
 
+## As ligações ficam registradas (script 087, 07/12)
+
+Pedido do Rodrigo, depois de a Nvoip não servir para isso (um usuário só, e
+sem o nome do cliente): *"Preciso controlar isso por dentro do Zorvin mesmo,
+para ter um relatório por usuário e ter no histórico do cliente, igual o
+WhatsApp Web tem."* Quem liga é o navegador de quem atende (JsSIP, pela
+Nvoip), e é ele que registra. **A ponte não faz nada com isso**: é banco e
+painel (ver "As ligações ficam registradas" no CLAUDE.md do painel).
+
+`sql/automaticos/087-as-ligacoes-ficam-registradas.sql`:
+
+| peça | o quê |
+|---|---|
+| `zorvin_ligacoes` | uma linha por ligação: a direção (`saida` ou `entrada`), o número, a conversa e o contato (quando saiu de uma), o telefone da conversa (`advogado_id`), quando começou, foi atendida e terminou, o desfecho, o código SIP e o motivo |
+| o gatilho | escreve `quem` (sempre quem entrou), a `duracao_s` (do atendimento ao fim) e o desfecho de quem terminou sem dizer |
+| as regras | grava quem entrou, como ela mesma; muda só a própria linha, e só o fim; lê quem administra tudo, e quem atende as próprias e as das conversas que vê; ninguém apaga; quem não entrou não alcança nada |
+| `zorvin_relatorio_ligacoes(p_desde, p_ate, p_quem, p_fuso, p_telefone, p_departamento)` | as somas do período (feitas, recebidas, atendidas, não atendidas, o tempo, a média e a mediana das atendidas), o período anterior do mesmo tamanho, por dia e por pessoa. Quem não administra recebe só a si mesmo. `security invoker` |
+
+- **"não atendida" são três desfechos**: `nao_atendida`, `ocupado` e
+  `recusada`;
+- **a conferência chama o relatório no papel de quem atende** (a régua 4).
+
+Prova: seção 168, num Postgres de verdade: o banco limpo; o gatilho (quem, a
+duração, o desfecho); quem atende gravando só como ela mesma, sem reescrever
+quem ligou e sem apagar; quem não entrou sem alcançar nada; e o relatório (as
+contas de um dia feitas à mão, o período anterior, por dia, por pessoa, os
+filtros e o recorte de quem atende).
+
 ## A conversa arquivada fica finalizada, e fora dos números (script 057, 06/11)
 
 Pedido do Rodrigo: *"Todas as conversas 'Arquivadas' não devem ser
