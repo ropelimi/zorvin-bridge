@@ -32725,5 +32725,192 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   }
 }
 
+// ============================================================
+//  166. A JORNADA DA EQUIPE (085), num Postgres de verdade (07/12)
+//
+//  A seção guarda:
+//    - num banco limpo, não faz nada;
+//    - as contas de um dia, feitas à mão: as conversas (a finalizada conta),
+//      as mensagens (sem a automática e sem a conversa arquivada), as
+//      finalizações, o tempo ativo (só os intervalos de até 30 minutos), a
+//      maior pausa, a primeira e a última ação, e cada meia hora;
+//    - a média dos 30 dias antes, por dia trabalhado, com a de cada meia hora;
+//    - dois dias: as contas somadas, e um dia por linha;
+//    - os filtros de departamento e de telefone;
+//    - quem não administra recebe só a si mesmo, mesmo pedindo outra pessoa,
+//      e só nas conversas que vê;
+//    - quem não entrou não chama;
+//    - rodar de novo não acusa defeito.
+// ============================================================
+{
+  console.log("\n166. A jornada da equipe (085), num Postgres de verdade");
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 085 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const fs = await import("node:fs");
+    const S085 = fs.readFileSync(new URL("../sql/automaticos/085-a-jornada-da-equipe.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    async function bancoNovo() {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const cl = new pg.Client({ connectionString: u.toString(), ssl: false }); await cl.connect(); clientes.push(cl);
+      return cl;
+    }
+    const conferencia = async (c) => {
+      const r = await c.query(S085);
+      const ultimo = Array.isArray(r) ? r[r.length - 1] : r;
+      return Object.fromEntries(ultimo.rows.map((x) => [x.item, x.resposta]));
+    };
+    const guardado = async (fn) => { try { return await fn(); } catch (e) { return { erro: e.message, codigo: e.code }; } };
+    const ADM = "11111111-1111-1111-1111-111111111111", ANA = "22222222-2222-2222-2222-222222222222", BIA = "33333333-3333-3333-3333-333333333333", CAIO = "44444444-4444-4444-4444-444444444444";
+    const T1 = "aaaaaaaa-0000-0000-0000-000000000001", T2 = "aaaaaaaa-0000-0000-0000-000000000002";
+    const CA = "cccccccc-0000-0000-0000-00000000000a", CB = "cccccccc-0000-0000-0000-00000000000b", CC = "cccccccc-0000-0000-0000-00000000000c";
+    const CARQ = "cccccccc-0000-0000-0000-0000000000ff", CD = "cccccccc-0000-0000-0000-00000000000d";
+    const como = async (c, quem, sql, args = []) => {
+      await c.query("begin");
+      try {
+        await c.query("set local role authenticated");
+        await c.query("select set_config('request.jwt.claim.sub', $1, true)", [quem || ""]);
+        const r = await guardado(() => c.query(sql, args));
+        await c.query("commit");
+        return r;
+      } catch (e) { await c.query("rollback").catch(() => {}); return { erro: e.message }; }
+    };
+    // O dia da prova é 10/11/2026 (uma terça), no fuso de São Paulo.
+    const DIA = (h) => `2026-11-10 ${h}:00-03`;
+    try {
+      // ---- 166a. banco limpo ----
+      const cv = await conferencia(await bancoNovo());
+      ok("166a num banco limpo, não faz nada", cv["sem as tabelas do Zorvin"] === "nada a fazer aqui", JSON.stringify(cv));
+
+      // ---- 166b. o banco com o Zorvin ----
+      const c = await bancoNovo();
+      await c.query(`
+        do $$ begin
+          if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
+          if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
+        end $$;
+        create schema if not exists auth;
+        create or replace function auth.uid() returns uuid language sql stable
+          as $f$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $f$;
+        grant usage on schema auth to authenticated, anon;
+        grant usage on schema public to authenticated, anon;
+        create table usuarios (id uuid primary key, nome text, admin boolean not null default false, ativo boolean not null default true);
+        create table advogados (id uuid primary key, nome text, departamento_id bigint, token text);
+        create table permissoes (usuario uuid, advogado uuid);
+        create table conversas (id uuid primary key, advogado_id uuid, arquivada boolean default false);
+        create table mensagens (id bigserial primary key, conversa_id uuid, origem text, automatica boolean default false,
+                                enviado_por_id uuid, criado_em timestamptz);
+        create table zorvin_tratamentos (id bigserial primary key, conversa_id uuid, quem uuid, quando timestamptz, desfeito_em timestamptz, assunto_id bigint);
+        create function zorvin_admin() returns boolean language sql stable security definer set search_path = public
+          as $f$ select exists (select 1 from usuarios where id = auth.uid() and admin and ativo) $f$;
+        grant execute on function zorvin_admin() to authenticated;
+        alter table conversas enable row level security;
+        create policy ver on conversas for select to authenticated
+          using (zorvin_admin() or advogado_id in (select advogado from permissoes where usuario = auth.uid()));
+        grant select on usuarios, conversas, mensagens, zorvin_tratamentos, permissoes to authenticated;
+        grant select (id, nome, departamento_id) on advogados to authenticated;
+        insert into usuarios values ('${ADM}', 'Adm', true, true), ('${ANA}', 'Ana', false, true), ('${BIA}', 'Bia', false, true), ('${CAIO}', 'Caio', false, true);
+        insert into advogados values ('${T1}', 'SAC', 1, 'segredo'), ('${T2}', 'Acordos', 2, 'segredo');
+        insert into permissoes values ('${ANA}', '${T1}'), ('${BIA}', '${T2}');
+        insert into conversas values ('${CA}', '${T1}', false), ('${CB}', '${T1}', false), ('${CC}', '${T1}', false),
+                                     ('${CARQ}', '${T1}', true), ('${CD}', '${T2}', false);
+        insert into mensagens (conversa_id, origem, automatica, enviado_por_id, criado_em) values
+          ('${CA}', 'advogado', false, '${ANA}', '${DIA("09:00")}'),
+          ('${CA}', 'advogado', false, '${ANA}', '${DIA("09:10")}'),
+          ('${CA}', 'advogado', false, '${ANA}', '${DIA("09:20")}'),
+          ('${CA}', 'contato',  false, null,     '${DIA("09:25")}'),
+          ('${CB}', 'advogado', false, '${ANA}', '${DIA("10:30")}'),
+          ('${CC}', 'advogado', false, '${ANA}', '${DIA("14:00")}'),
+          ('${CC}', 'advogado', true,  '${ANA}', '${DIA("14:05")}'),
+          ('${CARQ}', 'advogado', false, '${ANA}', '${DIA("14:10")}'),
+          ('${CD}', 'advogado', false, '${BIA}', '${DIA("11:00")}'),
+          ('${CD}', 'advogado', false, '${CAIO}', '${DIA("11:10")}'),
+          ('${CA}', 'advogado', false, '${ANA}', '2026-11-03 09:05:00-03'),
+          ('${CA}', 'advogado', false, '${ANA}', '2026-11-03 09:15:00-03'),
+          ('${CB}', 'advogado', false, '${ANA}', '2026-11-04 09:05:00-03'),
+          ('${CB}', 'advogado', false, '${ANA}', '2026-11-04 09:20:00-03'),
+          ('${CA}', 'advogado', false, '${ANA}', '2026-11-11 09:00:00-03');
+        insert into zorvin_tratamentos (conversa_id, quem, quando, desfeito_em) values
+          ('${CB}', '${ANA}', '${DIA("10:35")}', null),
+          ('${CB}', '${ANA}', '${DIA("10:35")}', null),
+          ('${CC}', '${ANA}', '${DIA("15:00")}', '${DIA("15:01")}');
+        alter default privileges in schema public grant all on tables to anon, authenticated;`);
+      const c1 = await conferencia(c);
+      ok("166b a instalação não acusa defeito", Object.keys(c1).length === 3 && Object.values(c1).every((v) => v === "true"), JSON.stringify(c1));
+
+      const pede = async (quem, desde, ate, pQuem = null, tel = null, dep = null) => {
+        const x = await como(c, quem, "select public.zorvin_relatorio_jornada($1::timestamptz, $2::timestamptz, $3::uuid, 'America/Sao_Paulo', $4::uuid, $5::bigint) as j",
+                             [desde, ate, pQuem, tel, dep]);
+        return x.rows ? x.rows[0].j : x;
+      };
+      const pessoa = (j, nome) => (j && Array.isArray(j.pessoas) ? j.pessoas.find((p) => p.nome === nome) : null);
+
+      // ---- 166c. as contas de um dia ----
+      const j1 = await pede(ADM, DIA("00:00"), DIA("23:59"));
+      const ana = pessoa(j1, "Ana");
+      ok("166c quem administra vê as três pessoas, a de mais conversas primeiro",
+         Array.isArray(j1?.pessoas) && j1.pessoas.length === 3 && j1.pessoas[0].nome === "Ana" && j1.so_meu === false, JSON.stringify(j1).slice(0, 300));
+      ok("…as conversas contam a finalizada, e não a arquivada (3)", ana?.conv === 3, String(ana?.conv));
+      ok("…as mensagens, sem a automática e sem a arquivada (5)", ana?.msgs === 5, String(ana?.msgs));
+      ok("…as finalizações, sem a repetida e sem a desfeita (1)", ana?.fin === 1, String(ana?.fin));
+      ok("…o tempo ativo soma só os intervalos de até 30 minutos (10 + 10 + 5 = 25)", ana?.ativo === 25, String(ana?.ativo));
+      ok("…a maior pausa (10:35 às 14:00 = 205 min)", ana?.pausa === 205, String(ana?.pausa));
+      ok("…a primeira e a última ação (09:00 e 14:00)", ana?.prim === 540 && ana?.ult === 840, `${ana?.prim} ${ana?.ult}`);
+      ok("…cada meia hora: 9h com 3 mensagens, 10h30 com a mensagem e a finalização, 14h com 1",
+         JSON.stringify(ana?.slots?.["18"]) === "[3,1,0]" && JSON.stringify(ana?.slots?.["21"]) === "[1,1,1]"
+         && JSON.stringify(ana?.slots?.["28"]) === "[1,1,0]" && Object.keys(ana?.slots || {}).length === 3, JSON.stringify(ana?.slots));
+      ok("…um dia trabalhado, e o dia com as horas", ana?.dias === 1 && ana?.por_dia?.length === 1
+         && ana.por_dia[0].prim === "09:00" && ana.por_dia[0].ult === "14:00" && ana.por_dia[0].dia === "2026-11-10", JSON.stringify(ana?.por_dia));
+
+      // ---- 166d. a média dos 30 dias antes ----
+      const m = ana?.media;
+      ok("166d a média: 2 dias trabalhados, 2 mensagens por dia", m?.dias === 2 && Number(m?.msgs) === 2, JSON.stringify(m));
+      ok("…e a de cada meia hora (9h: 2 por dia)", Number(m?.slots?.["18"]) === 2 && Object.keys(m?.slots || {}).length === 1, JSON.stringify(m?.slots));
+      ok("…a Bia, sem dias antes, fica sem média", pessoa(j1, "Bia") && pessoa(j1, "Bia").media === null, JSON.stringify(pessoa(j1, "Bia")));
+
+      // ---- 166e. dois dias ----
+      const j2 = await pede(ADM, DIA("00:00"), "2026-11-11 23:59:00-03");
+      const ana2 = pessoa(j2, "Ana");
+      ok("166e dois dias: as contas somadas e um dia por linha", ana2?.dias === 2 && ana2?.msgs === 6 && ana2?.por_dia?.length === 2
+         && JSON.stringify(ana2?.slots?.["18"]) === "[4,2,0]", JSON.stringify(ana2).slice(0, 400));
+
+      // ---- 166f. os filtros ----
+      const jd = await pede(ADM, DIA("00:00"), DIA("23:59"), null, null, 1);
+      const jt = await pede(ADM, DIA("00:00"), DIA("23:59"), null, T2, null);
+      const jq = await pede(ADM, DIA("00:00"), DIA("23:59"), BIA, null, null);
+      ok("166f o departamento recorta (só a Ana)", jd?.pessoas?.length === 1 && jd.pessoas[0].nome === "Ana", JSON.stringify(jd?.pessoas?.map((p) => p.nome)));
+      ok("…o telefone recorta (a Bia e o Caio)", jt?.pessoas?.length === 2 && Boolean(pessoa(jt, "Bia")) && !pessoa(jt, "Ana"), JSON.stringify(jt?.pessoas?.map((p) => p.nome)));
+      ok("…e a pessoa escolhida também", jq?.pessoas?.length === 1 && jq.pessoas[0].nome === "Bia", JSON.stringify(jq?.pessoas?.map((p) => p.nome)));
+
+      // ---- 166g. quem não administra ----
+      const ja = await pede(ANA, DIA("00:00"), DIA("23:59"), BIA);
+      ok("166g quem atende recebe só a si mesma, mesmo pedindo outra pessoa", ja?.so_meu === true && ja?.pessoas?.length === 1 && ja.pessoas[0].nome === "Ana",
+         JSON.stringify(ja).slice(0, 200));
+      const jc = await pede(CAIO, DIA("00:00"), DIA("23:59"));
+      ok("…e só o que ela vê: quem não tem o telefone não conta as próprias mensagens dele (a regra de acesso vale)",
+         Array.isArray(jc?.pessoas) && jc.pessoas.length === 0, JSON.stringify(jc).slice(0, 200));
+      const anon = (await c.query("select has_function_privilege('anon', 'public.zorvin_relatorio_jornada(timestamptz, timestamptz, uuid, text, uuid, bigint)', 'execute') as v")).rows[0].v;
+      ok("…e quem não entrou não chama", anon === false, String(anon));
+
+      // ---- 166h. rodar de novo ----
+      const c2 = await conferencia(c);
+      ok("166h rodar de novo não acusa defeito", Object.values(c2).every((v) => v === "true"), JSON.stringify(c2));
+    } catch (e) {
+      ok("a seção 166 rodou até o fim", false, e.stack || e.message);
+    } finally {
+      for (const cl of clientes) await cl.end().catch(() => {});
+      for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
+      await raiz.end().catch(() => {});
+    }
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);

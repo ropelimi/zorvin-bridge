@@ -6978,6 +6978,49 @@ lidas uma a uma:
   que vem antes no alfabeto e não tem nenhuma atrasada, e as 14 sabotagens do
   051 foram rodadas de novo sobre a cena nova.
 
+## A jornada da equipe, no Painel de números (script 085, 07/12)
+
+Pedido do Rodrigo: *"Sobre o novo relatório, eu preciso dos dados em tempo
+real, e poder fazer filtros de datas específicas, departamentos, telefones,
+usuários, etc."* O relatório da jornada (o que cada pessoa fez a cada 30
+minutos, 06/12) saía só no PDF da noite. Agora ele é uma seção do Painel de
+números, ao vivo, com a barra de filtros da tela (ver o CLAUDE.md do painel).
+
+`sql/automaticos/085-a-jornada-da-equipe.sql` cria
+`zorvin_relatorio_jornada(p_desde, p_ate, p_quem, p_fuso, p_telefone,
+p_departamento)`, que devolve `{ so_meu, desde, ate, pessoas: [...] }`. Cada
+pessoa com alguma ação no período:
+
+| chave | o quê |
+|---|---|
+| `dias`, `conv`, `msgs`, `fin` | dias trabalhados, conversas diferentes, mensagens e finalizações no período |
+| `ativo`, `pausa` | o tempo ativo (a soma dos intervalos de até 30 minutos entre duas ações seguidas do mesmo dia) e a maior pausa, em minutos |
+| `prim`, `ult` | a hora média da primeira e da última ação, em minutos do dia |
+| `slots` | cada meia hora do dia (`hora*2 + minuto/30`): `[mensagens, conversas, finalizações]`, somadas no período |
+| `por_dia` | um dia por linha, com as horas em `HH:MI` |
+| `media` | a média da própria pessoa nos 30 dias antes do primeiro dia do período, por dia trabalhado, com a de cada meia hora; nula sem dias antes |
+
+- **"Ação" é a régua do relatório diário**: a mensagem que a pessoa mandou
+  (sem as automáticas) e o clique em Finalizar (o "Já tratei" não desfeito,
+  sem repetir o clique de vários assuntos);
+- **as réguas dos outros números do Painel**: quem não administra recebe só a
+  si mesmo (o recorte é feito aqui), `security invoker` (cada um conta só as
+  conversas que vê), a conversa arquivada não conta (057), e de `advogados` só
+  `departamento_id`, pelo nome (a régua do 012). **Por isso o Painel pode
+  diferir um pouco do PDF da noite**, que conta também as arquivadas;
+- **o período tem teto de 400 dias**; o dia é o do fuso de quem olha;
+- **a conferência chama a função no papel de quem atende** (a régua 4).
+
+**A ponte não faz nada com isso**: é banco e painel.
+
+Prova: seção 166, num Postgres de verdade (22 conferências), com as contas de
+um dia feitas à mão (a conversa arquivada, a mensagem automática, o clique
+repetido e o desfeito de fora), a média, dois dias, os três filtros, quem
+atende (só a si mesma, e só nas conversas que vê) e rodar de novo. **5
+sabotagens e 5 pegas**: sem o filtro da arquivada (7 reprovações), o tempo
+ativo com intervalos de 300 minutos, sem o recorte de quem atende (3), a média
+das meias horas contando o próprio período, e `security definer`.
+
 ## A conversa arquivada fica finalizada, e fora dos números (script 057, 06/11)
 
 Pedido do Rodrigo: *"Todas as conversas 'Arquivadas' não devem ser
