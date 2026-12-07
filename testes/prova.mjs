@@ -32954,5 +32954,173 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   }
 }
 
+// ============================================================
+//  168. AS LIGAÇÕES FICAM REGISTRADAS (087), num Postgres de verdade (07/12)
+//
+//  A seção guarda:
+//    - num banco limpo, não faz nada;
+//    - quem liga é sempre quem entrou (o gatilho escreve `quem`);
+//    - a duração sai das horas, e o desfecho do fim;
+//    - quem ligou e para quem não se reescrevem; só a própria linha muda;
+//    - quem lê: quem administra tudo; quem atende as próprias e as das
+//      conversas que vê; ninguém apaga; quem não entrou não alcança;
+//    - o relatório: as somas, a média e a mediana das atendidas, o período
+//      anterior, por dia e por pessoa, os filtros, e quem atende só a si;
+//    - rodar de novo não acusa defeito.
+// ============================================================
+{
+  console.log("\n168. As ligações ficam registradas (087), num Postgres de verdade");
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 087 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const fs = await import("node:fs");
+    const S087 = fs.readFileSync(new URL("../sql/automaticos/087-as-ligacoes-ficam-registradas.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    async function bancoNovo() {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const cl = new pg.Client({ connectionString: u.toString(), ssl: false }); await cl.connect(); clientes.push(cl);
+      return cl;
+    }
+    const conferencia = async (c) => {
+      const r = await c.query(S087);
+      const ultimo = Array.isArray(r) ? r[r.length - 1] : r;
+      return Object.fromEntries(ultimo.rows.map((x) => [x.item, x.resposta]));
+    };
+    const guardado = async (fn) => { try { return await fn(); } catch (e) { return { erro: e.message, codigo: e.code }; } };
+    const ADM = "11111111-1111-1111-1111-111111111111", ANA = "22222222-2222-2222-2222-222222222222", BIA = "33333333-3333-3333-3333-333333333333";
+    const T1 = "aaaaaaaa-0000-0000-0000-000000000001", T2 = "aaaaaaaa-0000-0000-0000-000000000002";
+    const CA = "cccccccc-0000-0000-0000-00000000000a", CD = "cccccccc-0000-0000-0000-00000000000d";
+    const K1 = "dddddddd-0000-0000-0000-000000000001";
+    const como = async (c, quem, sql, args = []) => {
+      await c.query("begin");
+      try {
+        await c.query("set local role authenticated");
+        await c.query("select set_config('request.jwt.claim.sub', $1, true)", [quem || ""]);
+        const r = await guardado(() => c.query(sql, args));
+        await c.query("commit");
+        return r;
+      } catch (e) { await c.query("rollback").catch(() => {}); return { erro: e.message }; }
+    };
+    const DIA = (h) => `2026-11-10 ${h}:00-03`;
+    try {
+      const cv = await conferencia(await bancoNovo());
+      ok("168a num banco limpo, não faz nada", cv["sem as tabelas do Zorvin"] === "nada a fazer aqui", JSON.stringify(cv));
+
+      const c = await bancoNovo();
+      await c.query(`
+        do $$ begin
+          if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
+          if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
+        end $$;
+        create extension if not exists pgcrypto;
+        create schema if not exists auth;
+        create or replace function auth.uid() returns uuid language sql stable
+          as $f$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $f$;
+        grant usage on schema auth to authenticated, anon;
+        grant usage on schema public to authenticated, anon;
+        alter default privileges in schema public grant all on tables to anon, authenticated;
+        create table usuarios (id uuid primary key, nome text, admin boolean not null default false, ativo boolean not null default true);
+        create table advogados (id uuid primary key, nome text, departamento_id bigint, token text);
+        create table contatos (id uuid primary key, numero text);
+        create table permissoes (usuario uuid, advogado uuid);
+        create table conversas (id uuid primary key, advogado_id uuid, contato_id uuid);
+        create function zorvin_admin() returns boolean language sql stable security definer set search_path = public
+          as $f$ select exists (select 1 from usuarios where id = auth.uid() and admin and ativo) $f$;
+        grant execute on function zorvin_admin() to authenticated;
+        alter table conversas enable row level security;
+        create policy ver on conversas for select to authenticated
+          using (zorvin_admin() or advogado_id in (select advogado from permissoes where usuario = auth.uid()));
+        revoke all on advogados from anon, authenticated;
+        grant select (id, nome, departamento_id) on advogados to authenticated;
+        insert into usuarios values ('${ADM}', 'Adm', true, true), ('${ANA}', 'Ana', false, true), ('${BIA}', 'Bia', false, true);
+        insert into advogados values ('${T1}', 'SAC', 1, 'segredo'), ('${T2}', 'Acordos', 2, 'segredo');
+        insert into contatos values ('${K1}', '5571988881111');
+        insert into permissoes values ('${ANA}', '${T1}'), ('${BIA}', '${T2}');
+        insert into conversas values ('${CA}', '${T1}', '${K1}'), ('${CD}', '${T2}', null);`);
+      const c1 = await conferencia(c);
+      ok("168b a instalação não acusa defeito", Object.keys(c1).length === 5 && Object.values(c1).every((v) => v === "true"), JSON.stringify(c1));
+
+      // quem liga é quem entrou, mesmo mandando outra pessoa
+      const ins = await como(c, ANA, `insert into zorvin_ligacoes (direcao, numero, conversa_id, contato_id, advogado_id, quem, iniciada_em)
+        values ('saida', '5571988881111', $1, $2, $3, $4, $5) returning id, quem`, [CA, K1, T1, BIA, DIA("09:00")]);
+      const L1 = ins.rows && ins.rows[0].id;
+      ok("168c quem liga é sempre quem entrou", ins.rows && ins.rows[0].quem === ANA, JSON.stringify(ins.rows || ins));
+      const up = await como(c, ANA, `update zorvin_ligacoes set atendida_em = $2, terminada_em = $3, numero = '000', quem = $4 where id = $1
+        returning numero, quem, duracao_s, desfecho`, [L1, "2026-11-10 09:00:10-03", "2026-11-10 09:02:30-03", BIA]);
+      const r1 = up.rows && up.rows[0];
+      ok("…a duração sai das horas (2 min 20 s), e o fim dá o desfecho", r1 && r1.duracao_s === 140 && r1.desfecho === "atendida", JSON.stringify(up.rows || up));
+      ok("…e quem ligou e para quem não se reescrevem", r1 && r1.numero === "5571988881111" && r1.quem === ANA, JSON.stringify(r1));
+
+      // a da Bia, não atendida, e a recebida
+      const b1 = await como(c, BIA, `insert into zorvin_ligacoes (direcao, numero, conversa_id, advogado_id, iniciada_em, terminada_em, desfecho, codigo_sip)
+        values ('saida', '5511999990000', $1, $2, $3, $4, 'ocupado', 486) returning id`, [CD, T2, DIA("10:00"), DIA("10:01")]);
+      const b2 = await como(c, BIA, `insert into zorvin_ligacoes (direcao, numero, advogado_id, iniciada_em, atendida_em, terminada_em)
+        values ('entrada', '5511888880000', $1, $2, $3, $4) returning id, desfecho, duracao_s`, [T2, DIA("11:00"), DIA("11:00"), DIA("11:05")]);
+      ok("168d a recebida, atendida, dá 300 s", b2.rows && b2.rows[0].duracao_s === 300 && b2.rows[0].desfecho === "atendida", JSON.stringify(b2.rows || b2));
+      const L2 = b1.rows && b1.rows[0].id;
+      const outra = await como(c, ANA, "update zorvin_ligacoes set desfecho = 'atendida' where id = $1 returning id", [L2]);
+      ok("…quem atende não muda a ligação de outra pessoa", outra.rows && outra.rows.length === 0, JSON.stringify(outra.rows || outra));
+      const apaga = await como(c, ADM, "delete from zorvin_ligacoes where id = $1", [L1]);
+      ok("…ninguém apaga, nem quem administra", Boolean(apaga.erro), JSON.stringify(apaga));
+
+      // quem lê
+      const la = await como(c, ANA, "select count(*)::int as n from zorvin_ligacoes");
+      const lb = await como(c, BIA, "select count(*)::int as n from zorvin_ligacoes");
+      const ld = await como(c, ADM, "select count(*)::int as n from zorvin_ligacoes");
+      ok("168e quem atende lê as próprias e as das conversas que vê (Ana 1, Bia 2), e quem administra tudo (3)",
+         la.rows?.[0].n === 1 && lb.rows?.[0].n === 2 && ld.rows?.[0].n === 3, JSON.stringify([la.rows, lb.rows, ld.rows]));
+      const anonSel = (await c.query("select has_table_privilege('anon', 'public.zorvin_ligacoes', 'select') as v")).rows[0].v;
+      ok("…e quem não entrou não alcança", anonSel === false, String(anonSel));
+
+      // o relatório
+      const rel = async (quem, desde, ate, pQuem = null, tel = null, dep = null) => {
+        const x = await como(c, quem, "select public.zorvin_relatorio_ligacoes($1::timestamptz, $2::timestamptz, $3::uuid, 'America/Sao_Paulo', $4::uuid, $5::bigint) as j",
+                             [desde, ate, pQuem, tel, dep]);
+        return x.rows ? x.rows[0].j : x;
+      };
+      await c.query(`insert into zorvin_ligacoes (direcao, numero, advogado_id, quem, iniciada_em, atendida_em, terminada_em)
+        values ('saida', '1', '${T1}', '${ANA}', '2026-11-09 09:00:00-03', '2026-11-09 09:00:00-03', '2026-11-09 09:01:00-03')`);
+      const j = await rel(ADM, DIA("00:00"), DIA("23:59"));
+      ok("168f as somas do dia: 2 feitas, 1 recebida, 2 atendidas, 1 não atendida",
+         j?.total?.feitas === 2 && j.total.recebidas === 1 && j.total.atendidas === 2 && j.total.nao_atendidas === 1, JSON.stringify(j?.total));
+      ok("…o tempo total (440 s), a média (220) e a mediana (220) das atendidas",
+         Number(j?.total?.segundos) === 440 && Number(j.total.media_s) === 220 && Number(j.total.mediana_s) === 220, JSON.stringify(j?.total));
+      ok("…o período anterior (o dia de antes: 1 feita, 60 s)", j?.antes?.feitas === 1 && Number(j.antes.segundos) === 60, JSON.stringify(j?.antes));
+      ok("…um dia, e as duas pessoas (a Bia com mais ligações primeiro)",
+         j?.por_dia?.length === 1 && j.por_dia[0].dia === "2026-11-10" && j?.por_pessoa?.length === 2 && j.por_pessoa[0].nome === "Bia",
+         JSON.stringify([j?.por_dia, j?.por_pessoa]));
+      const bia = (j?.por_pessoa || []).find((x) => x.nome === "Bia");
+      ok("…por pessoa: as ligações, as não atendidas e a mediana; por dia: as ligações",
+         bia?.ligacoes === 2 && bia.nao_atendidas === 1 && Number(bia.mediana_s) > 0 && j?.por_dia?.[0]?.ligacoes === 3 && j.por_dia[0].nao_atendidas === 1,
+         JSON.stringify([bia, j?.por_dia]));
+      const jt = await rel(ADM, DIA("00:00"), DIA("23:59"), null, T1);
+      const jd = await rel(ADM, DIA("00:00"), DIA("23:59"), null, null, 2);
+      ok("168g o telefone e o departamento recortam", jt?.total?.feitas === 1 && jt.total.recebidas === 0 && jd?.total?.feitas === 1 && jd.total.recebidas === 1,
+         JSON.stringify([jt?.total, jd?.total]));
+      const ja = await rel(ANA, DIA("00:00"), DIA("23:59"), BIA);
+      ok("168h quem atende recebe só a si mesma, mesmo pedindo outra pessoa",
+         ja?.so_meu === true && ja?.total?.feitas === 1 && ja?.por_pessoa?.length === 1 && ja.por_pessoa[0].nome === "Ana", JSON.stringify(ja).slice(0, 300));
+      const anonF = (await c.query("select has_function_privilege('anon', 'public.zorvin_relatorio_ligacoes(timestamptz, timestamptz, uuid, text, uuid, bigint)', 'execute') as v")).rows[0].v;
+      ok("…e quem não entrou não chama o relatório", anonF === false, String(anonF));
+
+      const c2 = await conferencia(c);
+      ok("168i rodar de novo não acusa defeito", Object.values(c2).every((v) => v === "true"), JSON.stringify(c2));
+    } catch (e) {
+      ok("a seção 168 rodou até o fim", false, e.stack || e.message);
+    } finally {
+      for (const cl of clientes) await cl.end().catch(() => {});
+      for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
+      await raiz.end().catch(() => {});
+    }
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
