@@ -7021,6 +7021,22 @@ sabotagens e 5 pegas**: sem o filtro da arquivada (7 reprovações), o tempo
 ativo com intervalos de 300 minutos, sem o recorte de quem atende (3), a média
 das meias horas contando o próprio período, e `security definer`.
 
+### A comparação com o período anterior (script 086, 07/12)
+
+Pedido do Rodrigo: *"A média não deve ser dos últimos 30 dias, tem que ser
+proporcional com os dias que estão filtrados … se eu filtrar pelo mês de
+novembro, deve ter comparação com o mês de outubro."* O 086 troca a janela da
+`media` (era 30 dias antes) pelo período anterior, no fuso de quem olha: o
+período que começa no dia 1º compara com os mesmos meses antes (novembro →
+outubro; de 1º a 7/12 → de 1º a 7/11); com menos de 7 dias, os mesmos dias da
+semana anterior; com 7 ou mais, os mesmos tantos dias logo antes. A resposta
+ganha `media_desde` e `media_ate` (datas inclusivas). O resto é o 085, e **o
+086 é a versão de referência da função** (regra 5). A conferência confere a
+regra nas três formas.
+
+Prova: seção 167, dentro da 166 (um dia, novembro, sete dias, o mês até um
+dia, quem atende e rodar de novo).
+
 ## A conversa arquivada fica finalizada, e fora dos números (script 057, 06/11)
 
 Pedido do Rodrigo: *"Todas as conversas 'Arquivadas' não devem ser
