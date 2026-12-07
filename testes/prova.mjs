@@ -32743,7 +32743,7 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
 //    - rodar de novo não acusa defeito.
 // ============================================================
 {
-  console.log("\n166. A jornada da equipe (085), num Postgres de verdade");
+  console.log("\n166. A jornada da equipe (085), num Postgres de verdade; 167, o 086");
   const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
   if (!BANCO_BASE && process.env.CI) {
     ok("há um Postgres para provar o 085 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
@@ -32902,6 +32902,48 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
       // ---- 166h. rodar de novo ----
       const c2 = await conferencia(c);
       ok("166h rodar de novo não acusa defeito", Object.values(c2).every((v) => v === "true"), JSON.stringify(c2));
+
+      // ---- 167. o 086: a comparação com o período anterior, do mesmo tamanho ----
+      const S086 = fs.readFileSync(new URL("../sql/automaticos/086-a-jornada-compara-com-o-periodo-anterior.sql", import.meta.url), "utf8");
+      const conf086 = async () => {
+        const r = await c.query(S086);
+        const ultimo = Array.isArray(r) ? r[r.length - 1] : r;
+        return Object.fromEntries(ultimo.rows.map((x) => [x.item, x.resposta]));
+      };
+      await c.query(`insert into mensagens (conversa_id, origem, automatica, enviado_por_id, criado_em) values
+        ('${CA}', 'advogado', false, '${ANA}', '2026-10-15 16:00:00-03')`);
+      const k1 = await conf086();
+      ok("167a o 086 não acusa defeito (com a regra nas três formas)", Object.keys(k1).length === 6 && Object.values(k1).every((v) => v === "true"), JSON.stringify(k1));
+      // Um dia (terça, 10/11): a terça anterior (03/11), e não a quarta 04/11.
+      const u1 = await pede(ADM, DIA("00:00"), DIA("23:59"));
+      const a1 = pessoa(u1, "Ana");
+      ok("167b um dia se compara com o mesmo dia da semana anterior", u1?.media_desde === "2026-11-03" && u1?.media_ate === "2026-11-03",
+         `${u1?.media_desde} a ${u1?.media_ate}`);
+      ok("…1 dia trabalhado, 2 mensagens (a quarta 04/11 não entra)", a1?.media?.dias === 1 && Number(a1?.media?.msgs) === 2
+         && Number(a1?.media?.slots?.["18"]) === 2, JSON.stringify(a1?.media));
+      // Novembro inteiro: outubro inteiro.
+      const u2 = await pede(ADM, "2026-11-01 00:00:00-03", "2026-11-30 23:59:59.999-03");
+      const a2 = pessoa(u2, "Ana");
+      ok("167c novembro se compara com outubro", u2?.media_desde === "2026-10-01" && u2?.media_ate === "2026-10-31",
+         `${u2?.media_desde} a ${u2?.media_ate}`);
+      ok("…e a média é só a de outubro (1 dia, 1 mensagem às 16h)", a2?.media?.dias === 1 && Number(a2?.media?.msgs) === 1
+         && Number(a2?.media?.slots?.["32"]) === 1, JSON.stringify(a2?.media));
+      // Sete dias (04 a 10/11): os sete antes (28/10 a 03/11).
+      const u3 = await pede(ADM, "2026-11-04 00:00:00-03", DIA("23:59"));
+      const a3 = pessoa(u3, "Ana");
+      ok("167d sete dias se comparam com os sete antes", u3?.media_desde === "2026-10-28" && u3?.media_ate === "2026-11-03",
+         `${u3?.media_desde} a ${u3?.media_ate}`);
+      ok("…a média é a de 03/11 (o dia 04/11 é do período)", a3?.media?.dias === 1 && Number(a3?.media?.msgs) === 2, JSON.stringify(a3?.media));
+      // De 1º a 10/11 (o mês até um dia): de 1º a 10/10.
+      const u4 = await pede(ADM, "2026-11-01 00:00:00-03", DIA("23:59"));
+      ok("167e de 1º a 10 de novembro se compara com de 1º a 10 de outubro", u4?.media_desde === "2026-10-01" && u4?.media_ate === "2026-10-10",
+         `${u4?.media_desde} a ${u4?.media_ate}`);
+      ok("…e o 15/10 fica de fora: sem dias, sem média", pessoa(u4, "Ana")?.media === null, JSON.stringify(pessoa(u4, "Ana")?.media));
+      const ja2 = await pede(ANA, DIA("00:00"), DIA("23:59"), BIA);
+      ok("167f quem atende continua recebendo só a si mesma", ja2?.so_meu === true && ja2?.pessoas?.length === 1 && ja2.pessoas[0].nome === "Ana",
+         JSON.stringify(ja2).slice(0, 200));
+      const k2 = await conf086();
+      ok("167g rodar o 086 de novo não acusa defeito", Object.values(k2).every((v) => v === "true"), JSON.stringify(k2));
     } catch (e) {
       ok("a seção 166 rodou até o fim", false, e.stack || e.message);
     } finally {
