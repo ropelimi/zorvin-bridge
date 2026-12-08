@@ -33141,5 +33141,191 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   }
 }
 
+// ============================================================
+//  169. A CAPTAÇÃO DE ALUNOS — o sistema da UNG (088, 08/12)
+//
+//  Um sistema da UNG de mentira (a porta de integração, com o token) e a
+//  ponte com CAPTACAO_API_URL e CAPTACAO_API_TOKEN. A seção guarda:
+//    - o token vai no cabeçalho, e a lista pedida é a dos pendentes;
+//    - a mensagem do aluno entra na fila, pelo telefone, uma vez só (rodar de
+//      novo não manda duas), e sai sem marcar a conversa como lida;
+//    - na conversa ela é automática (037);
+//    - o sistema da UNG ouve "enviada", com a hora;
+//    - o aluno que responde vira "respondeu", com o texto;
+//    - quem pede para sair vira "sair", e a conversa é arquivada, com nota;
+//    - "sair" não pega a frase comum ("vou sair do trabalho às 18h");
+//    - o que falha é dito como "falhou";
+//    - o teto por hora e o horário seguram;
+//    - sem as variáveis, nada é pedido;
+//    - o Quazar lê os dados do aluno no lugar do caso do Vantoro.
+// ============================================================
+{
+  console.log("\n169. A captação de alunos (o sistema da UNG)");
+  const subirUng = (alunos) => new Promise((resolve) => {
+    const pedidos = [];
+    const srv = http.createServer((req, res) => {
+      let corpo = "";
+      req.on("data", (p) => { corpo += p; });
+      req.on("end", () => {
+        const u = new URL(req.url, "http://x");
+        let json = null; try { json = corpo ? JSON.parse(corpo) : null; } catch (_) {}
+        pedidos.push({ metodo: req.method, caminho: u.pathname, busca: u.search, auth: req.headers.authorization, json });
+        if (req.headers.authorization !== "Bearer cbu_de_mentira") { res.writeHead(401); return res.end("{}"); }
+        if (req.method === "GET" && u.pathname === "/api/integracao/v1/alunos") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          return res.end(JSON.stringify({ alunos, total: alunos.length, seq: 9, configurado: true }));
+        }
+        const m = /^\/api\/integracao\/v1\/alunos\/([^/]+)\/envio$/.exec(u.pathname);
+        if (req.method === "POST" && m) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          return res.end(JSON.stringify({ ok: true, id: decodeURIComponent(m[1]), situacao: json && json.situacao }));
+        }
+        res.writeHead(404); res.end("{}");
+      });
+    });
+    srv.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${srv.address().port}/api/integracao/v1`, pedidos, parar: () => new Promise((r) => srv.close(r)) }));
+  });
+  const aluno = (id, zap, nome) => ({
+    id, nome, primeiroNome: nome.split(" ")[0], zap, cursos: ["Enfermagem"], turno: "noite", nota: 82,
+    bolsa: { percentual: 50, campanha: 40, adicional: "10% pela nota", curso: "Enfermagem", mensalidadeCheia: 1000,
+             mensalidade: 500, matricula: 200, parcelaMatricula: 100, totalMes: 600, meses: 8 },
+    mensagem: { tipo: "valores", texto: `Oi, ${nome.split(" ")[0]}! Sua bolsa no concurso da UNG é de 50%.` },
+    envio: { situacao: "pendente" }, seq: 3,
+  });
+  const ALUNOS = [aluno("al-1", "5511987650001", "FULANA DE TESTE"), aluno("al-2", "5511987650002", "CICLANO EXEMPLO"),
+                  aluno("al-3", "5511987650003", "BELTRANA MODELO")];
+  const envios = (ung, id) => ung.pedidos.filter((p) => p.metodo === "POST" && p.caminho.endsWith(`/${id}/envio`)).map((p) => p.json && p.json.situacao);
+  const ate = async (cond, ms = 10000) => { const fim = Date.now() + ms; while (Date.now() < fim) { if (cond()) return true; await espera(150); } return cond(); };
+  const ENV = (ung) => ({ CAPTACAO_API_URL: ung.url, CAPTACAO_API_TOKEN: "cbu_de_mentira", CAPTACAO_INTERVALO_MS: "400",
+                          CAPTACAO_PRIMEIRA_MS: "300", CAPTACAO_RESPOSTAS_MS: "400", CAPTACAO_DE: "0", CAPTACAO_ATE: "24", CAPTACAO_DOMINGO: "sim" });
+
+  // ---- 169a. manda, uma vez, e conta ao sistema da UNG ----
+  {
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [] } });
+    try {
+      await ate(() => ALUNOS.every((a) => envios(ung, a.id).includes("enviada")));
+      const lista = ung.pedidos.find((p) => p.metodo === "GET");
+      ok("169a o token vai no cabeçalho, e a lista pedida é a dos pendentes",
+         lista && lista.auth === "Bearer cbu_de_mentira" && /situacao=pendente/.test(lista.busca), JSON.stringify(lista));
+      const fila = (t.sb.dados.fila_envio || []).filter((f) => f.captacao_aluno_id);
+      ok("…a mensagem de cada aluno entra na fila, uma vez só", fila.length === 3 && new Set(fila.map((f) => f.captacao_aluno_id)).size === 3,
+         JSON.stringify(fila.map((f) => f.captacao_aluno_id)));
+      ok("…com o texto que o sistema da UNG mandou", fila.some((f) => f.texto === ALUNOS[0].mensagem.texto), JSON.stringify(fila.map((f) => f.texto)));
+      ok("…e sai", fila.every((f) => f.status === "enviada"), JSON.stringify(fila.map((f) => f.status)));
+      const pedidosUaz = (t.uaz.recebidas || []).filter((p) => /send\/text/.test(p.caminho || ""));
+      ok("…sem marcar a conversa como lida no aparelho", pedidosUaz.length >= 3 && pedidosUaz.every((p) => (p.corpo || p.json || {}).readchat === false),
+         JSON.stringify(pedidosUaz.map((p) => p.corpo || p.json)).slice(0, 300));
+      const msgs = (t.sb.dados.mensagens || []).filter((m) => m.origem === "advogado");
+      ok("…e entra na conversa como automática (037)", msgs.length === 3 && msgs.every((m) => m.automatica === true), JSON.stringify(msgs.map((m) => m.automatica)));
+      ok("…o sistema da UNG ouve \"enviada\", com a hora", ALUNOS.every((a) => {
+        const p = ung.pedidos.find((x) => x.metodo === "POST" && x.caminho.endsWith(`/${a.id}/envio`));
+        return p && p.json.situacao === "enviada" && !Number.isNaN(Date.parse(p.json.em));
+      }), JSON.stringify(ung.pedidos.filter((p) => p.metodo === "POST").map((p) => p.json)));
+      await espera(1500);
+      const fila2 = (t.sb.dados.fila_envio || []).filter((f) => f.captacao_aluno_id);
+      ok("169b rodar de novo não manda duas vezes", fila2.length === 3, String(fila2.length));
+      ok("…e não conta \"enviada\" duas vezes", ALUNOS.every((a) => envios(ung, a.id).filter((s) => s === "enviada").length === 1),
+         JSON.stringify(ALUNOS.map((a) => envios(ung, a.id))));
+
+      // ---- 169c. respondeu, sair, e a frase comum ----
+      const conv = (id) => (t.sb.dados.zorvin_captacao || []).find((c) => c.aluno_id === id)?.conversa_id;
+      const depois = new Date(Date.now() + 1000).toISOString();
+      t.sb.dados.mensagens.push(
+        { id: "m-r1", conversa_id: conv("al-1"), origem: "contato", tipo: "texto", texto: "Quero saber mais sobre a bolsa!", criado_em: depois },
+        { id: "m-r2", conversa_id: conv("al-2"), origem: "contato", tipo: "texto", texto: "Não quero mais receber mensagens", criado_em: depois },
+        { id: "m-r3", conversa_id: conv("al-3"), origem: "contato", tipo: "texto", texto: "Vou sair do trabalho às 18h e te ligo", criado_em: depois });
+      await ate(() => envios(ung, "al-1").includes("respondeu") && envios(ung, "al-2").includes("sair") && envios(ung, "al-3").includes("respondeu"));
+      const resp = ung.pedidos.find((p) => p.metodo === "POST" && p.caminho.endsWith("/al-1/envio") && p.json.situacao === "respondeu");
+      ok("169c quem responde vira \"respondeu\", com o texto", resp && resp.json.texto === "Quero saber mais sobre a bolsa!", JSON.stringify(resp && resp.json));
+      ok("…quem pede para sair vira \"sair\"", envios(ung, "al-2").includes("sair") && !envios(ung, "al-2").includes("respondeu"), JSON.stringify(envios(ung, "al-2")));
+      const c2 = (t.sb.dados.conversas || []).find((c) => c.id === conv("al-2"));
+      ok("…e a conversa é arquivada", c2 && c2.arquivada === true, JSON.stringify(c2));
+      ok("…com uma nota do Quazar", (t.sb.dados.notas || []).some((n) => n.conversa_id === conv("al-2") && /não receber mais/.test(n.texto)),
+         JSON.stringify(t.sb.dados.notas));
+      ok("…e \"vou sair do trabalho\" não é pedir para sair", envios(ung, "al-3").includes("respondeu") && !envios(ung, "al-3").includes("sair"),
+         JSON.stringify(envios(ung, "al-3")));
+      const c3 = (t.sb.dados.conversas || []).find((c) => c.id === conv("al-3"));
+      ok("…e essa conversa não é arquivada", c3 && !c3.arquivada, JSON.stringify(c3));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+
+  // ---- 169d. o que falha é dito como "falhou" ----
+  {
+    const ung = await subirUng([ALUNOS[0]]);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [] }, uazapi: { falharEnvio: { status: 400, corpo: { error: "number not on whatsapp" } } } });
+    try {
+      await ate(() => envios(ung, "al-1").includes("falhou"), 15000);
+      const p = ung.pedidos.find((x) => x.metodo === "POST" && x.json && x.json.situacao === "falhou");
+      ok("169d o que não sai é dito como \"falhou\", com o motivo", p && typeof p.json.erro === "string" && p.json.erro.length > 0, JSON.stringify(p && p.json));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+
+  // ---- 169e. o teto por hora e o horário ----
+  {
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo({ ...ENV(ung), CAPTACAO_POR_HORA: "2" }, { tabelas: { zorvin_captacao: [] } });
+    try {
+      await espera(2500);
+      ok("169e no máximo CAPTACAO_POR_HORA mensagens por hora", (t.sb.dados.fila_envio || []).filter((f) => f.captacao_aluno_id).length === 2,
+         String((t.sb.dados.fila_envio || []).filter((f) => f.captacao_aluno_id).length));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+  {
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo({ ...ENV(ung), CAPTACAO_DE: "0", CAPTACAO_ATE: "0" }, { tabelas: { zorvin_captacao: [] } });
+    try {
+      await espera(2000);
+      ok("…fora do horário, nada é mandado", !(t.sb.dados.fila_envio || []).some((f) => f.captacao_aluno_id) && !ung.pedidos.some((p) => p.metodo === "GET"),
+         JSON.stringify(ung.pedidos.map((p) => p.metodo + p.caminho)));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+
+  // ---- 169f. sem as variáveis, nada ----
+  {
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo({ CAPTACAO_API_URL: ung.url, CAPTACAO_INTERVALO_MS: "400", CAPTACAO_PRIMEIRA_MS: "300" }, { tabelas: { zorvin_captacao: [] } });
+    try {
+      await espera(1500);
+      ok("169f sem o token, nada é pedido ao sistema da UNG", ung.pedidos.length === 0, String(ung.pedidos.length));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+
+  // ---- 169g. o Quazar lê os dados do aluno ----
+  {
+    const ung = await subirUng([]);
+    const pedidosClaude = [];
+    const claude = await new Promise((resolve) => {
+      const srv = http.createServer((req, res) => {
+        let b = ""; req.on("data", (p) => { b += p; });
+        req.on("end", () => {
+          pedidosClaude.push(JSON.parse(b || "{}"));
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ id: "msg", type: "message", role: "assistant", model: "x", stop_reason: "end_turn",
+            content: [{ type: "text", text: "<mensagem>Oi! Sua bolsa é de 50%.</mensagem>" }],
+            usage: { input_tokens: 10, output_tokens: 5 } }));
+        });
+      });
+      srv.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${srv.address().port}`, parar: () => new Promise((r) => srv.close(r)) }));
+    });
+    const t = await subirTudo({ ...ENV(ung), ANTHROPIC_API_KEY: "chave", ANTHROPIC_API_URL: claude.url }, {
+      tabelas: {
+                contatos: [{ id: "ct-al", numero: "5511987650009", nome: "Fulana" }],
+        conversas: [{ id: "cv-al", contato_id: "ct-al", advogado_id: TELEFONE.id, ultima_atividade: new Date().toISOString() }],
+        mensagens: [{ id: "m1", conversa_id: "cv-al", origem: "contato", tipo: "texto", texto: "Quanto fica a mensalidade?", criado_em: new Date().toISOString() }],
+        zorvin_captacao: [{ aluno_id: "al-9", contato_id: "ct-al", conversa_id: "cv-al", situacao: "respondeu",
+                            dados: aluno("al-9", "5511987650009", "FULANA DE TESTE"), enfileirada_em: new Date().toISOString() }],
+      },
+    });
+    try {
+      const r = await fetch(`http://127.0.0.1:${t.porta}/copiloto/sugerir`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer jwt-bom" },
+                                                           body: JSON.stringify({ conversa_id: "cv-al" }) });
+      const texto = JSON.stringify(pedidosClaude.at(-1) || {});
+      ok("169g o \"Sugerir resposta\" lê os dados do aluno no lugar do caso", r.status === 200 && /DADOS DO ALUNO NO CONCURSO DE BOLSAS DA UNG/.test(texto)
+         && /mensalidade com a bolsa/.test(texto), `${r.status} ${texto.slice(0, 200)}`);
+    } finally { await t.parar(); await ung.parar(); await claude.parar(); }
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);

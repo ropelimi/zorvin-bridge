@@ -1729,6 +1729,62 @@ do escritório) **ligado, como está**. Rodar de novo não muda a chave (regra 5
 Prova: seção 165 (o 084 num Postgres de verdade, e a ponte: desligada, nenhuma
 pergunta ao banco e uma linha no log; ligada e sem a coluna, roda).
 
+## A captação de alunos — o sistema da UNG (script 088, 08/12)
+
+O primeiro cliente do Zorvin fora do escritório é a **UNG Itaquá**, com o
+Concurso de Bolsas. O sistema dela (repositório `caiooliveirabit/concurso-bolsas-ung`,
+na Render da UNG) já calcula a bolsa e escreve a mensagem de cada aluno, e tem
+uma porta de integração (`server/integracao.js`): `GET /api/integracao/v1/alunos?situacao=pendente`
+e `POST /api/integracao/v1/alunos/:id/envio` (`enviada`, `falhou`, `respondeu`,
+`sair`), com `Authorization: Bearer <token>` (criado por um administrador de lá,
+prefixo `cbu_`; 120 pedidos por minuto). Decidido com o Rodrigo: a mensagem sai
+**sozinha, sem aprovação**, por **um telefone só**, e o **Quazar responde** o
+aluno (o Quazar de dia valendo, 072). É a régua dos avisos de audiência, com
+outro sistema do outro lado.
+
+**Só liga com `CAPTACAO_API_URL` e `CAPTACAO_API_TOKEN`.** No escritório nada
+disto roda. As outras variáveis (opcionais): `CAPTACAO_TELEFONE` (sem ela, o
+único telefone ativo; com mais de um ativo e sem ela, nada sai, e o log diz),
+`CAPTACAO_POR_HORA` (30), `CAPTACAO_DE`/`CAPTACAO_ATE` (8 e 20, Brasília, de
+segunda a sábado), `CAPTACAO_DOMINGO`, e, para a bancada, `CAPTACAO_INTERVALO_MS`
+(5 min), `CAPTACAO_PRIMEIRA_MS` (1 min), `CAPTACAO_RESPOSTAS_MS` (30 s) e
+`CAPTACAO_REENVIO_MS` (30 min).
+
+| peça | o quê |
+|---|---|
+| `zorvin_captacao` (088) | uma linha por aluno: o id de lá, o contato, a conversa, o item da fila, os `dados` como o sistema mandou, a situação (`na_fila`, `enviada`, `falhou`, `respondeu`, `saiu`) e o que o sistema de lá já ouviu (`informado`). Só a ponte alcança |
+| `fila_envio.captacao_aluno_id` (088) | a mensagem da captação: entra na conversa como **automática** (037) e sai sem `readchat`. O aluno continua em "Novos", e o Quazar de dia responde quando ele escrever |
+| `buscarAlunosDaCaptacao` | de 5 em 5 minutos: confere a fila, conta o que mudou, e, no horário, com a linha de pé (070) e abaixo do teto da hora, pede os pendentes e põe na fila quem ainda não foi |
+| `conferirRespostasDaCaptacao` | de 30 em 30 segundos: a primeira mensagem do aluno depois do envio vira `respondeu` (com o texto, até 500); a frase de quem pede para sair vira `sair`, a conversa é **arquivada** (o Quazar sai dela) e fica uma nota do Quazar |
+| `casoDaCaptacao` | sem Vantoro, os dados do aluno (cursos, turno, nota, a bolsa com os valores, a mensagem que ele recebeu) vão no `<caso>` do Quazar, nos quatro caminhos (sugestão, dia, noite, quem espera) |
+
+- **Uma vez por aluno**: a linha de `zorvin_captacao` é reservada antes da fila
+  (`upsert` com `ignoreDuplicates` pela chave do aluno). O que falhou volta a ser
+  tentado depois de 30 minutos, até três vezes; a reserva sem fila sai.
+- **Quem pede para sair** (`pareceQuererSair`): a frase explícita ("não quero
+  mais receber", "pare de me mandar", "me tire da lista", "descadastrar") ou a
+  palavra sozinha ("pare", "sair", "stop", "cancelar", "não quero", "não tenho
+  interesse"). "Vou sair do trabalho às 18h" não conta.
+- **O sistema de lá que recusa** (400, 404) é anotado como ouvido, e não se
+  insiste; o que não responde é tentado na rodada seguinte.
+- **O manual do Quazar cabe 40 mil caracteres** (eram 8 mil; o da UNG não
+  cabia): a regra do banco (088, `zorvin_copiloto_instrucoes_teto`) e a leitura
+  da ponte. O painel tem o teto dele (`ManualDoCopiloto.jsx`).
+- **Começar devagar**: um número novo mandando muitas mensagens a quem não o tem
+  na agenda pode ser bloqueado pelo WhatsApp.
+
+**Fica para a fase 2, e é decisão:** a passagem para a "Célula" com a nota
+"PRONTO PARA A CÉLULA" (o Quazar parando), as situações do aluno (Qualificado,
+Documentos, Boleto enviado, Matriculado…) e as mensagens de acompanhamento (no
+dia seguinte, em 3 e 7 dias, e de 15 em 15).
+
+Prova: seção 169, com um sistema da UNG de mentira (o token, a lista dos
+pendentes, a fila uma vez só, sem `readchat`, automática, "enviada" com a hora,
+"respondeu" com o texto, "sair" com a conversa arquivada e a nota, a frase comum
+que não é sair, "falhou" com o motivo, o teto por hora, o horário, sem o token,
+e o "Sugerir resposta" lendo os dados do aluno). As sabotagens do `readchat` e
+da marca de automática são pegas.
+
 ## A conta da Nvoip guardada para a equipe (script 082, 03/12)
 
 Pedido do Rodrigo: *"Pode fazer para guardar a senha SIP no Zorvin"*.

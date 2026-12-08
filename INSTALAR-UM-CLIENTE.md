@@ -182,6 +182,34 @@ telefone é posto no seu departamento ali mesmo.
 | a distribuição das conversas novas | Departamentos e acessos → Distribuição |
 | a faxina do Quazar (finalizar sozinho o que parou) | `update zorvin_copiloto set faxina = true where true;` pelo conector (script 084) |
 | as palavras da casa ("telefone", "advogado", "corretor"…) | Departamentos e acessos → Departamentos e telefones |
+| o Quazar respondendo sozinho os contatos novos, de dia | `insert into zorvin_quazar_de_dia (advogado_id, modo) values ('<id do telefone>', 'valendo') on conflict (advogado_id) do update set modo = 'valendo';` pelo conector (072) |
+| **a captação de alunos** (o cliente tem um sistema que manda a mensagem pronta de cada aluno, como o da UNG) | ver logo abaixo |
+
+### A captação de alunos (script 088)
+
+Para o cliente com um sistema de captação (o primeiro foi a UNG Itaquá, com o
+Concurso de Bolsas): o sistema dele diz quais alunos já têm a mensagem pronta,
+e a ponte manda pelo WhatsApp, sozinha, e devolve o que aconteceu.
+
+1. **No sistema do cliente**, um administrador cria o token da integração
+   (no da UNG: aba **Equipe** → Integração → criar token; começa com `cbu_`).
+   O token é mostrado uma vez só: copie direto para a Render, e não para o chat.
+2. **Na ponte do cliente** (Render → Environment):
+
+| variável | valor |
+|---|---|
+| `CAPTACAO_API_URL` | o endereço do sistema do cliente com `/api/integracao/v1` no fim (ex.: `https://concurso-bolsas-ung.onrender.com/api/integracao/v1`), sem barra no fim |
+| `CAPTACAO_API_TOKEN` | o token do passo 1 |
+| `CAPTACAO_TELEFONE` | opcional: o número (ou o nome) do telefone que manda. Sem ela, vale o único telefone ativo |
+| `CAPTACAO_POR_HORA` | opcional, padrão 30: quantas mensagens por hora, no máximo |
+| `CAPTACAO_DE` e `CAPTACAO_ATE` | opcional, padrão 8 e 20: o horário de Brasília em que as mensagens saem (de segunda a sábado; domingo só com `CAPTACAO_DOMINGO=sim`) |
+
+Conferir: no log da ponte aparece *"Captação: N mensagem(ns) de bolsa na fila"*,
+e no sistema do cliente a coluna Mensagem passa a dizer "enviada".
+
+**Comece devagar**: um número novo mandando muitas mensagens seguidas a quem não
+o tem na agenda pode ser bloqueado pelo WhatsApp. Os 30 por hora são o teto; nos
+primeiros dias, 10 a 15 por hora é mais seguro.
 
 ## Para a sessão do Claude Code que ajuda a instalar
 
