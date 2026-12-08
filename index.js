@@ -4998,6 +4998,9 @@ async function gravarEnviadaNoHistorico(item, idUazapi, quando = null) {
   // Entra como "extra" pelo motivo dos outros: num banco sem o 037 a coluna
   // não existe, e a mensagem não pode deixar de ser gravada por isso.
   if (item.aviso_vantoro_id) extras.automatica = true;
+  // A MENSAGEM DA CAPTAÇÃO (088) também: o sistema da UNG a escreveu, e o
+  // aluno continua em "Novos" até alguém da equipe (ou o Quazar) responder.
+  if (item.captacao_aluno_id) extras.automatica = true;
   // A RESPOSTA DO QUAZAR À NOITE (059) também é automática: ninguém da
   // equipe a escreveu, e o cliente continua esperando uma pessoa (a fila de
   // espera e a aba Novos não mudam). `pelo_quazar` é o que a tela usa para
@@ -5589,7 +5592,7 @@ async function processarFilaDeEnvio() {
           // Envia texto. Se é uma RESPOSTA, passa o replyid para citar.
           // O QUAZAR À NOITE (059) NÃO MARCA COMO LIDA: ninguém do escritório leu, e o
           // sinal de cliente esperando no aparelho tem de ficar (a régua do 021).
-          const corpo = { number: numeroDestino, text: item.texto, readchat: !item.pelo_quazar };
+          const corpo = { number: numeroDestino, text: item.texto, readchat: !(item.pelo_quazar || item.captacao_aluno_id) };
           if (item.responder_id_uazapi) corpo.replyid = item.responder_id_uazapi;
           resposta = await fetchComTimeout(`${servidor}/send/text`, {
             method: 'POST',
@@ -10269,7 +10272,10 @@ function blocoDoCasoNaSugestao(caso) {
 // pediu, e é isso que diz se a pessoa a enxerga.
 const COPILOTO_PRAZO_DO_CASO_MS = Number(process.env.COPILOTO_PRAZO_DO_CASO_MS) || 8000;
 async function casoParaASugestao(conversa) {
-  if (!VANTORO_URL || !VANTORO_TOKEN) return null;
+  if (!VANTORO_URL || !VANTORO_TOKEN) {
+    if (!CAPTACAO_LIGADA || !conversa || !conversa.contato_id) return null;
+    return casoDaCaptacao({ id: conversa.contato_id }).catch(() => null);
+  }
   const numeroDaConversa = String((conversa && conversa.contato && conversa.contato.numero) || '');
   if (numeroDaConversa.startsWith('grupo:')) return null;
   let contato = { numero: numeroDaConversa };
@@ -10318,7 +10324,7 @@ async function lerManualDoCopiloto() {
     return { manual: '' };
   }
   if (error) return { erro: error };
-  return { manual: cortarTexto((data && data[0] && data[0].instrucoes) || '', 8000) };
+  return { manual: cortarTexto((data && data[0] && data[0].instrucoes) || '', 40000) };
 }
 
 /** As rápidas são o exemplo de tom, e não regra: falhando, o copiloto segue
@@ -13020,7 +13026,13 @@ const QUAZAR_DIA_REGRAS_VALENDO = [
 /** O caso do cliente no Vantoro. Devolve { lido, texto, contagem, motivo }.
  *  Nunca estoura: sem o caso, o Quazar responde sem ele. */
 async function casoNoVantoro(contato) {
-  if (!VANTORO_URL || !VANTORO_TOKEN) return { lido: false, semVantoro: true, motivo: 'o Zorvin não está ligado ao Vantoro' };
+  if (!VANTORO_URL || !VANTORO_TOKEN) {
+    // SEM VANTORO, OS DADOS DO ALUNO (088): na captação da UNG, o "caso" é o
+    // que o sistema da UNG mandou do aluno (a bolsa, os valores, a mensagem).
+    const doAluno = await casoDaCaptacao(contato).catch(() => null);
+    if (doAluno) return doAluno;
+    return { lido: false, semVantoro: true, motivo: 'o Zorvin não está ligado ao Vantoro' };
+  }
   if (vantoroEmPausa()) return { lido: false, motivo: 'o Vantoro pediu uma pausa agora' };
   try {
     let id = contato && contato.vantoro_cliente_id ? String(contato.vantoro_cliente_id) : '';
@@ -13136,7 +13148,7 @@ function textoDoCaso(c) {
 /** O que o Quazar leu, numa frase para a equipe (só contagens): no registro
  *  do dia, da noite e de quem espera (26/11, `resposta_contexto`, 073). */
 function contextoDoQueLeu(caso, ident, arquivos, documento) {
-  return cortarTexto(`${caso && caso.lido ? `Leu o caso no Vantoro: ${caso.contagem}.` : `Sem o caso: ${(caso && caso.motivo) || 'motivo desconhecido'}.`}`
+  return cortarTexto(`${caso && caso.lido ? (caso.fonte === 'captacao' ? 'Leu os dados do aluno no sistema da UNG.' : `Leu o caso no Vantoro: ${caso.contagem}.`) : `Sem o caso: ${(caso && caso.motivo) || 'motivo desconhecido'}.`}`
     + `${documento && documento.lidos.length ? ' Abriu o documento de um andamento no LegalMail.' : ''}`
     + `${ident && CONTEXTO_DA_IDENTIFICACAO[ident.estado] ? ` ${CONTEXTO_DA_IDENTIFICACAO[ident.estado]}` : ''}`
     + `${arquivos && arquivos.abertos && arquivos.abertos.length ? ` Abriu ${arquivos.abertos.length} arquivo(s) do cliente.` : ''}`, 400);
@@ -17084,6 +17096,388 @@ async function repassarRespostasDosAvisos() {
     respostasRodando = false;
   }
 }
+
+// ============================================================
+//  A CAPTAÇÃO DE ALUNOS — o sistema da UNG (script 088, 08/12)
+//
+//  O primeiro cliente do Zorvin fora do escritório é a UNG Itaquá, com o
+//  Concurso de Bolsas. O sistema dela (concurso-bolsas-ung) diz quais alunos
+//  já têm a bolsa calculada e a mensagem pronta (`GET /alunos?situacao=
+//  pendente`); a ponte manda a mensagem pelo WhatsApp, sozinha, e devolve o
+//  que aconteceu (`POST /alunos/:id/envio`: enviada, falhou, respondeu,
+//  sair). Decidido com o Rodrigo: sem aprovação, por um telefone só, e o
+//  Quazar responde o aluno. É a régua dos avisos de audiência, com outro
+//  sistema do outro lado.
+//
+//  SÓ LIGA COM CAPTACAO_API_URL E CAPTACAO_API_TOKEN. No escritório nada
+//  disto roda.
+//
+//  O que segura o envio, e por quê:
+//    - UMA VEZ POR ALUNO: a linha de `zorvin_captacao` é reservada antes da
+//      fila (a chave é o id do aluno); a outra ponte, numa publicação, esbarra
+//      nela. O que falhou volta a ser tentado depois de 30 minutos, até três
+//      vezes;
+//    - NO HORÁRIO (CAPTACAO_DE às CAPTACAO_ATE de Brasília, de segunda a
+//      sábado; domingo só com CAPTACAO_DOMINGO=sim) e NO MÁXIMO
+//      CAPTACAO_POR_HORA por hora (30): um número novo mandando centenas de
+//      mensagens seguidas a quem não o tem na agenda chama a atenção do
+//      WhatsApp, e a linha pode ser bloqueada;
+//    - COM A LINHA DE PÉ (070): desconectada, a mensagem não sairia.
+//
+//  A mensagem entra na conversa como automática (037): o aluno continua em
+//  "Novos", e o Quazar de dia responde quando ele escrever.
+//
+//  QUEM PEDE PARA SAIR (`pareceQuererSair`): a frase explícita ("não quero
+//  mais receber", "me tire da lista") ou a palavra sozinha ("pare", "sair",
+//  "stop"). A ponte avisa o sistema da UNG, arquiva a conversa (o Quazar sai
+//  dela) e deixa uma nota.
+// ============================================================
+const CAPTACAO_URL = String(process.env.CAPTACAO_API_URL || '').trim().replace(/\/+$/, '');
+const CAPTACAO_TOKEN = String(process.env.CAPTACAO_API_TOKEN || '').trim();
+const CAPTACAO_TELEFONE = String(process.env.CAPTACAO_TELEFONE || '').trim();
+const CAPTACAO_LIGADA = Boolean(CAPTACAO_URL && CAPTACAO_TOKEN);
+const CAPTACAO_INTERVALO_MS = Number(process.env.CAPTACAO_INTERVALO_MS) || 5 * 60 * 1000;
+const CAPTACAO_PRIMEIRA_MS = Number(process.env.CAPTACAO_PRIMEIRA_MS) || 60 * 1000;
+const CAPTACAO_RESPOSTAS_MS = Number(process.env.CAPTACAO_RESPOSTAS_MS) || 30 * 1000;
+const CAPTACAO_POR_HORA = Number(process.env.CAPTACAO_POR_HORA) || 30;
+const CAPTACAO_DE = Number.isFinite(Number(process.env.CAPTACAO_DE)) && process.env.CAPTACAO_DE !== '' ? Number(process.env.CAPTACAO_DE) : 8;
+const CAPTACAO_ATE = Number.isFinite(Number(process.env.CAPTACAO_ATE)) && process.env.CAPTACAO_ATE !== '' ? Number(process.env.CAPTACAO_ATE) : 20;
+const CAPTACAO_DOMINGO = /^(sim|1|true)$/i.test(String(process.env.CAPTACAO_DOMINGO || ''));
+const CAPTACAO_REENVIO_MS = Number(process.env.CAPTACAO_REENVIO_MS) || 30 * 60 * 1000;
+const CAPTACAO_TENTATIVAS = 3;
+
+/** A situação do Zorvin e o nome dela no sistema da UNG. */
+const CAPTACAO_PARA_A_UNG = { enviada: 'enviada', falhou: 'falhou', respondeu: 'respondeu', saiu: 'sair' };
+
+function captacaoNoHorario(agora = new Date()) {
+  const partes = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false, weekday: 'short',
+  }).formatToParts(agora);
+  const hora = Number(partes.find((p) => p.type === 'hour').value) % 24;
+  const dia = partes.find((p) => p.type === 'weekday').value;
+  if (dia === 'Sun' && !CAPTACAO_DOMINGO) return false;
+  return hora >= CAPTACAO_DE && hora < CAPTACAO_ATE;
+}
+
+async function chamarCaptacao(caminho, { metodo = 'GET', corpo = null } = {}) {
+  try {
+    const r = await fetchComTimeout(`${CAPTACAO_URL}${caminho}`, {
+      method: metodo,
+      headers: { Authorization: `Bearer ${CAPTACAO_TOKEN}`, Accept: 'application/json',
+                 ...(corpo ? { 'Content-Type': 'application/json' } : {}) },
+      body: corpo ? JSON.stringify(corpo) : undefined,
+    }, 20000);
+    let json = null;
+    try { json = await r.json(); } catch (_) { json = null; }
+    return { status: r.status, corpo: json };
+  } catch (e) {
+    return { status: 0, corpo: null, erro: (e && (e.code || e.name || e.message)) || 'erro' };
+  }
+}
+
+/** A frase de quem não quer mais receber. Sem acento e sem maiúscula. */
+function pareceQuererSair(texto) {
+  const t = String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  if (!t) return false;
+  if (/nao (quero|desejo) (mais )?(receber|mensage)/.test(t)) return true;
+  if (/\b(pare|para|parem|parar) de (me )?(mandar|enviar|mandarem|enviarem)/.test(t)) return true;
+  if (/nao (me )?(mande|mandem|envie|enviem) mais/.test(t)) return true;
+  if (/\b(me )?(tire|tira|retire|remova|remove|exclua) (da|dessa|desta) (lista|base)/.test(t)) return true;
+  if (/\bdescadastr/.test(t)) return true;
+  const palavra = t.replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^(pare|parar|sair|stop|cancelar|remover|descadastrar|nao quero|nao tenho interesse)$/.test(palavra);
+}
+
+/** O telefone da captação: o de CAPTACAO_TELEFONE, ou o único ativo. */
+let telefoneDaCaptacaoAvisado = '';
+async function telefoneDaCaptacao() {
+  const { data, error } = await supabase.from('advogados').select('id, nome, numero, ativo');
+  if (error) return { erro: error };
+  const ativos = (data || []).filter((a) => a.ativo !== false);
+  let escolhido = null;
+  if (CAPTACAO_TELEFONE) {
+    escolhido = ativos.find((a) => chaveDoNumero(a.numero) === chaveDoNumero(CAPTACAO_TELEFONE)
+      || String(a.nome || '').trim().toLowerCase() === CAPTACAO_TELEFONE.toLowerCase()) || null;
+  } else if (ativos.length === 1) {
+    escolhido = ativos[0];
+  }
+  if (!escolhido) {
+    const motivo = CAPTACAO_TELEFONE
+      ? `o telefone "${CAPTACAO_TELEFONE}" (CAPTACAO_TELEFONE) não está ativo no Zorvin`
+      : `há ${ativos.length} telefones ativos: diga qual é o da captação em CAPTACAO_TELEFONE`;
+    if (telefoneDaCaptacaoAvisado !== motivo) {
+      telefoneDaCaptacaoAvisado = motivo;
+      console.log(`Captação: não mando mensagem nenhuma — ${motivo}.`);
+    }
+    return { adv: null };
+  }
+  telefoneDaCaptacaoAvisado = '';
+  return { adv: escolhido };
+}
+
+async function linhaDaCaptacaoCaida(advId) {
+  const { data, error } = await supabase.rpc('zorvin_linha_caida_desde', { p_telefone: advId });
+  if (error) return false;   // sem o 070, ou um tropeço: a fila diz se não saiu
+  // A função devolve a hora em que a linha caiu, ou nulo.
+  return typeof data === 'string' && !Number.isNaN(Date.parse(data));
+}
+let linhaCaidaAvisada = false;
+
+let captacaoSemTabela = false;
+let captacaoRodando = false;
+async function buscarAlunosDaCaptacao() {
+  if (!CAPTACAO_LIGADA || desligando || captacaoSemTabela || captacaoRodando) return;
+  captacaoRodando = true;
+  try {
+    await conferirFilaDaCaptacao();
+    await informarCaptacao();
+    if (!captacaoNoHorario()) return;
+    const { adv, erro } = await telefoneDaCaptacao();
+    if (erro) { console.error('Captação: não consegui ler os telefones', erro.code || erro.message); return; }
+    if (!adv) return;
+    if (await linhaDaCaptacaoCaida(adv.id)) {
+      if (!linhaCaidaAvisada) console.log(`Captação: o telefone ${adv.nome} está desconectado do WhatsApp; as mensagens esperam.`);
+      linhaCaidaAvisada = true;
+      return;
+    }
+    linhaCaidaAvisada = false;
+    const umaHora = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const { count, error: erroDaConta } = await supabase.from('zorvin_captacao')
+      .select('aluno_id', { count: 'exact', head: true }).gte('enfileirada_em', umaHora);
+    if (erroDaConta) {
+      if (semATabela(erroDaConta)) {
+        captacaoSemTabela = true;
+        console.log('Captação: falta a atualização do banco (script 088). Nada é mandado até a ponte subir de novo.');
+      } else console.error('Captação: não consegui contar os envios da hora', erroDaConta.code || erroDaConta.message);
+      return;
+    }
+    let vagas = CAPTACAO_POR_HORA - (count || 0);
+    if (vagas <= 0) return;
+
+    const r = await chamarCaptacao('/alunos?situacao=pendente');
+    if (r.status !== 200 || !r.corpo || !Array.isArray(r.corpo.alunos)) {
+      console.log(`Captação: o sistema da UNG não respondeu a lista (${r.status || r.erro}).`);
+      return;
+    }
+    const alunos = r.corpo.alunos.filter((a) => a && a.id && a.zap && a.mensagem && a.mensagem.texto);
+    if (!alunos.length) return;
+    const ids = alunos.map((a) => String(a.id));
+    const { data: jaVistos, error: erroDosVistos } = await supabase.from('zorvin_captacao')
+      .select('aluno_id, situacao, tentativas, atualizado_em').in('aluno_id', ids);
+    if (erroDosVistos) { console.error('Captação: não consegui ler os alunos já vistos', erroDosVistos.code || erroDosVistos.message); return; }
+    const visto = new Map((jaVistos || []).map((v) => [v.aluno_id, v]));
+    let mandados = 0;
+    for (const aluno of alunos) {
+      if (vagas <= 0 || desligando) break;
+      const antes = visto.get(String(aluno.id));
+      if (antes && !(antes.situacao === 'falhou' && antes.tentativas < CAPTACAO_TENTATIVAS
+          && Date.now() - Date.parse(antes.atualizado_em) > CAPTACAO_REENVIO_MS)) continue;
+      if (await enfileirarAluno(aluno, adv, antes)) { vagas -= 1; mandados += 1; }
+    }
+    if (mandados) console.log(`Captação: ${mandados} mensagem(ns) de bolsa na fila, pelo telefone ${adv.nome}.`);
+  } catch (e) {
+    console.error('Captação:', (e && e.message) || e);
+  } finally {
+    captacaoRodando = false;
+  }
+}
+
+async function enfileirarAluno(aluno, adv, antes) {
+  const alunoId = String(aluno.id);
+  const destino = numeroComPais(aluno.zap);
+  if (!destino) return false;
+  const contato = await contatoDoAviso(destino);
+  if (!contato) return false;
+  if (!contato.nome && aluno.nome) {
+    await supabase.from('contatos').update({ nome: cortarTexto(String(aluno.nome), 120) }).eq('id', contato.id).is('nome', null);
+  }
+  const { data: conversa, error: erroDaConversa } = await supabase.from('conversas')
+    .upsert({ advogado_id: adv.id, contato_id: contato.id }, { onConflict: 'advogado_id,contato_id' })
+    .select('id').single();
+  if (!conversa) { console.error('Captação: não consegui abrir a conversa', erroDaConversa && (erroDaConversa.code || erroDaConversa.message)); return false; }
+
+  const linha = {
+    aluno_id: alunoId, contato_id: contato.id, conversa_id: conversa.id, advogado_id: adv.id,
+    dados: aluno, situacao: 'na_fila', erro: null, fila_id: null, informado: null,
+    enfileirada_em: new Date().toISOString(), atualizado_em: new Date().toISOString(),
+  };
+  // A RESERVA: a linha nasce antes da fila. A outra ponte esbarra na chave.
+  if (antes) {
+    const { data: tomada } = await supabase.from('zorvin_captacao')
+      .update({ ...linha, tentativas: (antes.tentativas || 1) + 1 })
+      .eq('aluno_id', alunoId).eq('situacao', 'falhou').eq('atualizado_em', antes.atualizado_em).select('aluno_id');
+    if (!tomada || !tomada.length) return false;
+  } else {
+    const { data: reservada, error } = await supabase.from('zorvin_captacao')
+      .upsert({ ...linha, tentativas: 1 }, { onConflict: 'aluno_id', ignoreDuplicates: true }).select('aluno_id');
+    if (error) { console.error('Captação: não consegui reservar o aluno', error.code || error.message); return false; }
+    if (!reservada || !reservada.length) return false;
+  }
+  const { data: fila, error: erroDaFila } = await supabase.from('fila_envio').insert({
+    conversa_id: conversa.id, texto: String(aluno.mensagem.texto), status: 'pendente', tipo: 'texto',
+    captacao_aluno_id: alunoId, enviado_por: NOME_DO_ASSISTENTE,
+  }).select('id').single();
+  if (!fila) {
+    // Sem a fila, a reserva sai: o aluno volta a ser tentado na rodada seguinte.
+    console.error('Captação: não consegui pôr a mensagem na fila', erroDaFila && (erroDaFila.code || erroDaFila.message));
+    if (antes) await supabase.from('zorvin_captacao').update({ situacao: 'falhou', erro: 'não entrou na fila', atualizado_em: new Date().toISOString() }).eq('aluno_id', alunoId);
+    else await supabase.from('zorvin_captacao').delete().eq('aluno_id', alunoId).eq('situacao', 'na_fila');
+    return false;
+  }
+  await supabase.from('zorvin_captacao').update({ fila_id: fila.id }).eq('aluno_id', alunoId);
+  return true;
+}
+
+/** O que a fila fez com as mensagens da captação. */
+async function conferirFilaDaCaptacao() {
+  const { data: naFila, error } = await supabase.from('zorvin_captacao')
+    .select('aluno_id, fila_id, conversa_id').eq('situacao', 'na_fila').not('fila_id', 'is', null).limit(200);
+  if (error) { if (semATabela(error)) captacaoSemTabela = true; return; }
+  if (!naFila || !naFila.length) return;
+  const { data: itens } = await supabase.from('fila_envio')
+    .select('id, status, erro_detalhe, enviado_em').in('id', naFila.map((c) => c.fila_id));
+  const porId = new Map((itens || []).map((i) => [i.id, i]));
+  for (const c of naFila) {
+    const item = porId.get(c.fila_id);
+    if (!item) continue;
+    const agora = new Date().toISOString();
+    if (item.status === 'enviada') {
+      await supabase.from('zorvin_captacao').update({ situacao: 'enviada', enviada_em: item.enviado_em || agora, atualizado_em: agora })
+        .eq('aluno_id', c.aluno_id).eq('situacao', 'na_fila');
+    } else if (['erro', 'descartada', 'cancelada'].includes(item.status)) {
+      await supabase.from('zorvin_captacao').update({ situacao: 'falhou', erro: cortarTexto(item.erro_detalhe || item.status, 300), atualizado_em: agora })
+        .eq('aluno_id', c.aluno_id).eq('situacao', 'na_fila');
+    }
+  }
+}
+
+/** Quem respondeu, e quem pediu para sair. Roda de 30 em 30 segundos. */
+let respostasDaCaptacaoRodando = false;
+async function conferirRespostasDaCaptacao() {
+  if (!CAPTACAO_LIGADA || desligando || captacaoSemTabela || respostasDaCaptacaoRodando) return;
+  respostasDaCaptacaoRodando = true;
+  try {
+    await conferirFilaDaCaptacao();
+    const trintaDias = new Date(Date.now() - 30 * 86400000).toISOString();
+    const { data: abertos, error } = await supabase.from('zorvin_captacao')
+      .select('*')
+      .in('situacao', ['enviada', 'respondeu']).gte('enviada_em', trintaDias).not('conversa_id', 'is', null).limit(500);
+    if (error || !abertos || !abertos.length) return;
+    const desde = abertos.reduce((m, a) => (a.enviada_em < m ? a.enviada_em : m), abertos[0].enviada_em);
+    const { data: msgs, error: erroDasMsgs } = await supabase.from('mensagens')
+      .select('conversa_id, texto, transcricao, tipo, criado_em')
+      .in('conversa_id', abertos.map((a) => a.conversa_id)).eq('origem', 'contato').gt('criado_em', desde)
+      .order('criado_em', { ascending: true }).limit(2000);
+    if (erroDasMsgs || !msgs || !msgs.length) return;
+    for (const a of abertos) {
+      const deles = msgs.filter((m) => m.conversa_id === a.conversa_id && m.criado_em > a.enviada_em);
+      if (!deles.length) continue;
+      const agora = new Date().toISOString();
+      const textoDe = (m) => m.texto || m.transcricao || '';
+      if (deles.some((m) => pareceQuererSair(textoDe(m)))) {
+        const { data: virou } = await supabase.from('zorvin_captacao')
+          .update({ situacao: 'saiu', saiu_em: agora, respondeu_em: a.respondeu_em || deles[0].criado_em, atualizado_em: agora })
+          .eq('aluno_id', a.aluno_id).in('situacao', ['enviada', 'respondeu']).select('aluno_id');
+        if (virou && virou.length) {
+          await supabase.from('conversas').update({ arquivada: true }).eq('id', a.conversa_id);
+          await supabase.from('notas').insert({ conversa_id: a.conversa_id, autor: NOME_DO_ASSISTENTE,
+            texto: 'O aluno pediu para não receber mais mensagens. O sistema da UNG foi avisado, e a conversa foi arquivada.' });
+          console.log('Captação: um aluno pediu para sair; conversa arquivada.');
+        }
+        continue;
+      }
+      if (a.situacao === 'enviada') {
+        await supabase.from('zorvin_captacao').update({ situacao: 'respondeu', respondeu_em: deles[0].criado_em, atualizado_em: agora })
+          .eq('aluno_id', a.aluno_id).eq('situacao', 'enviada');
+      }
+    }
+    await informarCaptacao();
+  } catch (e) {
+    console.error('Captação (respostas):', (e && e.message) || e);
+  } finally {
+    respostasDaCaptacaoRodando = false;
+  }
+}
+
+/** Conta ao sistema da UNG o que mudou desde a última vez. */
+async function informarCaptacao() {
+  const { data, error } = await supabase.from('zorvin_captacao')
+    .select('*')
+    .in('situacao', ['enviada', 'falhou', 'respondeu', 'saiu']).limit(300);
+  if (error || !data) return;
+  for (const c of data) {
+    const quer = CAPTACAO_PARA_A_UNG[c.situacao];
+    if (!quer || c.informado === quer) continue;
+    // A FALHA DITA UMA VEZ POR TENTATIVA: o sistema da UNG conta as falhas.
+    const corpo = { situacao: quer };
+    if (quer === 'enviada') corpo.em = c.enviada_em;
+    if (quer === 'falhou') { corpo.em = c.atualizado_em; corpo.erro = cortarTexto(c.erro || 'não saiu', 300); }
+    if (quer === 'respondeu') {
+      corpo.em = c.respondeu_em;
+      const { data: primeira } = await supabase.from('mensagens').select('texto, transcricao, tipo')
+        .eq('conversa_id', c.conversa_id).eq('origem', 'contato').gte('criado_em', c.respondeu_em)
+        .order('criado_em', { ascending: true }).limit(1);
+      const m = (primeira || [])[0];
+      corpo.texto = cortarTexto((m && (m.texto || m.transcricao || (m.tipo && m.tipo !== 'texto' ? `[${m.tipo}]` : ''))) || '', 500);
+    }
+    if (quer === 'sair') corpo.em = c.saiu_em;
+    const r = await chamarCaptacao(`/alunos/${encodeURIComponent(c.aluno_id)}/envio`, { metodo: 'POST', corpo });
+    if (r.status === 200 || r.status === 404 || r.status === 400) {
+      // 404/400: o aluno saiu do sistema da UNG, ou o pedido não serve. Não insiste.
+      await supabase.from('zorvin_captacao').update({ informado: quer }).eq('aluno_id', c.aluno_id).eq('situacao', c.situacao);
+      if (r.status !== 200) console.log(`Captação: o sistema da UNG recusou "${quer}" (${r.status}); não insisto.`);
+    } else {
+      console.log(`Captação: o sistema da UNG não ouviu "${quer}" (${r.status || r.erro}); tento na próxima rodada.`);
+      break;
+    }
+  }
+}
+
+/** Os dados do aluno, no lugar do caso do Vantoro, para o Quazar. */
+const reais = (v) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : null);
+function textoDoAluno(a) {
+  const lin = (x, n = 300) => umaLinhaSemEtiqueta(String(x == null ? '' : x), n);
+  const linhas = ['DADOS DO ALUNO NO CONCURSO DE BOLSAS DA UNG (vêm do sistema da UNG; não peça ao aluno o que já está aqui):'];
+  if (a.nome) linhas.push(`Nome: ${lin(a.nome)}`);
+  if (Array.isArray(a.cursos) && a.cursos.length) linhas.push(`Curso(s) de interesse: ${a.cursos.map((c) => lin(c, 120)).join(', ')}`);
+  if (a.turno) linhas.push(`Turno: ${lin(a.turno, 60)}`);
+  if (a.nota != null) linhas.push(`Nota no concurso: ${lin(a.nota, 20)}`);
+  const b = a.bolsa;
+  if (b && typeof b === 'object') {
+    const partes = [];
+    if (b.percentual != null) partes.push(`bolsa de ${lin(b.percentual, 10)}%`);
+    if (b.campanha != null) partes.push(`campanha ${lin(b.campanha, 10)}%`);
+    if (b.adicional) partes.push(`adicional: ${lin(b.adicional, 120)}`);
+    if (b.curso) partes.push(`no curso ${lin(b.curso, 120)}`);
+    if (partes.length) linhas.push(`Bolsa: ${partes.join(', ')}`);
+    const valores = [
+      reais(b.mensalidadeCheia) && `mensalidade sem bolsa ${reais(b.mensalidadeCheia)}`,
+      reais(b.mensalidade) && `mensalidade com a bolsa ${reais(b.mensalidade)}`,
+      reais(b.matricula) && `matrícula ${reais(b.matricula)}`,
+      reais(b.parcelaMatricula) && `parcela da matrícula ${reais(b.parcelaMatricula)}`,
+      reais(b.totalMes) && `total no mês ${reais(b.totalMes)}`,
+      b.meses != null && `${lin(b.meses, 10)} meses`,
+    ].filter(Boolean);
+    if (valores.length) linhas.push(`Valores: ${valores.join('; ')}`);
+  } else {
+    linhas.push('Bolsa: o sistema mandou a mensagem sem os valores de um curso só (o aluno escolheu mais de um curso, ou ainda não há valor).');
+  }
+  if (a.mensagem && a.mensagem.texto) linhas.push(`A mensagem que o aluno recebeu: ${lin(a.mensagem.texto, 3000)}`);
+  return linhas.join('\n');
+}
+
+async function casoDaCaptacao(contato) {
+  if (!CAPTACAO_LIGADA || captacaoSemTabela || !contato || !contato.id) return null;
+  const { data, error } = await supabase.from('zorvin_captacao')
+    .select('dados, situacao').eq('contato_id', contato.id).order('enfileirada_em', { ascending: false }).limit(1);
+  if (error || !data || !data.length) return null;
+  return { lido: true, fonte: 'captacao', texto: textoDoAluno(data[0].dados || {}),
+           contagem: 'os dados da bolsa do aluno (sistema da UNG)', andamentosComDocumento: [], subsidios: 0 };
+}
+
+setInterval(() => { buscarAlunosDaCaptacao().catch(() => {}); }, CAPTACAO_INTERVALO_MS).unref();
+setTimeout(() => { buscarAlunosDaCaptacao().catch(() => {}); }, CAPTACAO_PRIMEIRA_MS).unref();
+setInterval(() => { conferirRespostasDaCaptacao().catch(() => {}); }, CAPTACAO_RESPOSTAS_MS).unref();
 
 // Roda a verificação da fila a cada 3 segundos.
 setInterval(processarFilaDeEnvio, 3000);
