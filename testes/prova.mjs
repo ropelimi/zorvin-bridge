@@ -32643,7 +32643,9 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
        geral.sistema.includes("MANUAL: o processo de matrícula leva dois dias.") && geral.sistema.includes("Nunca passar o telefone do advogado"));
     ok("…a conversa do cliente também", geral.usuario.includes("Como está o meu processo?"), geral.usuario.slice(-400));
     ok("164f sem o ramo, como o escritório: o pedido sai igual ao do ramo advocacia",
-       semRamo.sistema === advocacia.sistema && semRamo.usuario === advocacia.usuario);
+       // A hora vai no pedido em minutos: os dois pedidos podem cair dos dois lados de uma virada.
+       semRamo.sistema === advocacia.sistema
+       && semRamo.usuario.replace(/\d{2}:\d{2}/g, "HH:MM") === advocacia.usuario.replace(/\d{2}:\d{2}/g, "HH:MM"));
     ok("…e com as regras de sempre", /escritório de advocacia/.test(advocacia.sistema) && /gov\.br/.test(advocacia.sistema)
        && /O CASO DO CLIENTE NO ESCRITÓRIO/.test(advocacia.sistema), advocacia.sistema.slice(0, 200));
     const resumo = await pedir("geral", "resumir", { conversa_id: "c1" });
