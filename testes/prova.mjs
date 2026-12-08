@@ -7,6 +7,19 @@ import fs from "node:fs";
 import { subirFalsoSupabase, subirFalsaUazapi, subirFalsoVantoro } from "./falso-supabase.mjs";
 
 let falhas = 0, feitas = 0;
+
+// Os processos encerrados e a decisão de limpar o nome (08/12): a regra que
+// entra nas quatro (a sugestão, a noite, o dia e quem espera), por regraDoCaso.
+function temARegraDosEncerrados(sis) {
+  return /OS PROCESSOS ENCERRADOS E A DECISÃO DE LIMPAR O NOME/.test(sis)
+    && /Nunca diga ao cliente que um processo foi arquivado, encerrado, extinto ou baixado, e não liste os processos arquivados/.test(sis)
+    && /o juiz determinou limpar o nome do cliente/.test(sis) && /nunca deduza pelo status nem pelo tipo da ação/.test(sis)
+    && /no Serasa e também no Banco Central/.test(sis) && /peça a senha do Serasa e a do gov\.br para a equipe verificar no Banco Central/.test(sis)
+    && /os demais estão em recurso, aguardando a decisão do juiz/.test(sis)
+    && /A única exceção é a decisão que mandou limpar o nome do cliente/.test(sis)
+    && /menos a decisão de limpar o nome/.test(sis);
+}
+
 const ok = (nome, cond, det = "") => {
   feitas++;
   if (cond) console.log(`  ok   ${nome}`);
@@ -22879,6 +22892,7 @@ console.log("\n111. O Quazar à noite — a rodada da ponte");
     ok("e as regras do caso: a intimação é o documento, o último andamento antigo e o subsídio (26/11)",
        /O QUE O CASO DIZ: ANDAMENTO, INTIMAÇÃO E SUBSÍDIO/.test(sis) && /TAREFA DE SUBSÍDIO/.test(sis)
        && /O juiz "determina", nunca "pede"/.test(sis) && /RETORNO DO SUBSÍDIO/.test(sis), sis.slice(-3000));
+    ok("e à noite não fala de processo arquivado, e quem teve o nome limpo ouve o próximo passo (08/12)", temARegraDosEncerrados(sis), sis.slice(0, 3000));
     ok("que não responde robô nem o \"ok\" do fim", /QUANDO NÃO RESPONDER/.test(sis) && /responder = false/.test(sis));
     ok("que, nas mensagens seguintes da noite, não repete o que já disse: nem quando a equipe volta, nem o que já pediu (23/11)",
        /NAS MENSAGENS SEGUINTES DA NOITE/.test(sis) && /Não repita nada disso/.test(sis) && /nem quando a equipe volta/.test(sis)
@@ -29922,6 +29936,7 @@ console.log("\n146. O Sugerir resposta: só a mensagem, e com o caso do cliente"
     ok("e as regras do que o caso diz: a intimação é o documento, o último andamento antigo e o subsídio (26/11)",
        /O QUE O CASO DIZ: ANDAMENTO, INTIMAÇÃO E SUBSÍDIO/.test(sis) && /O documento é a intimação/.test(sis)
        && /o último andamento que existe/.test(sis) && /TAREFA DE SUBSÍDIO/.test(sis) && /O juiz "determina", nunca "pede"/.test(sis));
+    ok("e a sugestão não fala de processo arquivado, e quem teve o nome limpo ouve o próximo passo (08/12)", temARegraDosEncerrados(sis), sis.slice(0, 3000));
     ok("o log diz as contagens do caso, e não o que está nele",
        /o caso lido \(1 processo\(s\), 0 intimação\(ões\), 1 tarefa\(s\) \(1 pendente\(s\)\)\)/.test(t.registro.join(""))
        && !/Conclusos/.test(t.registro.join("")), t.registro.join("").slice(-400));
@@ -30505,6 +30520,7 @@ console.log("\n149. O caso mais completo: a intimação inteira, o último andam
     ok("e as regras dizem o que o caso diz: a intimação é o documento e o subsídio se pede",
        /O QUE O CASO DIZ: ANDAMENTO, INTIMAÇÃO E SUBSÍDIO/.test(c.sis) && /TAREFA DE SUBSÍDIO/.test(c.sis)
        && /peça ao cliente exatamente o que falta/.test(c.sis) && /RETORNO DO SUBSÍDIO é a tarefa do advogado/.test(c.sis));
+    ok("e quem espera não fala de processo arquivado, e quem teve o nome limpo ouve o próximo passo (08/12)", temARegraDosEncerrados(c.sis), c.sis.slice(0, 3000));
     ok("149b quem espera anota o que leu, só com contagens", c.linha.resposta_contexto
        === "Leu o caso no Vantoro: 2 processo(s), 3 intimação(ões), 4 tarefa(s) (3 pendente(s), 2 de subsídio).", JSON.stringify(c.linha));
     ok("e com um subsídio pendente nunca finaliza, mesmo com a IA dizendo que resolveu", c.linha.resposta_resolveu === false, JSON.stringify(c.linha));
@@ -30606,6 +30622,7 @@ console.log("\n149. O caso mais completo: a intimação inteira, o último andam
     const sis = sistemaDe(claude.pedidos[0]);
     ok("149g de dia, as regras do caso e o caso com o subsídio no pedido", /O QUE O CASO DIZ: ANDAMENTO, INTIMAÇÃO E SUBSÍDIO/.test(sis)
        && /<caso>\nTAREFAS DE SUBSÍDIO/.test(pedidoDe(claude.pedidos[0])), sis.slice(-2000));
+    ok("e de dia não fala de processo arquivado, e quem teve o nome limpo ouve o próximo passo (08/12)", temARegraDosEncerrados(sis), sis.slice(0, 3000));
     ok("e o registro do dia diz o que leu, com o subsídio", /^Leu o caso no Vantoro: 2 processo\(s\), 3 intimação\(ões\), 4 tarefa\(s\) \(3 pendente\(s\), 2 de subsídio\)\./.test(l.contexto || ""),
        JSON.stringify(l));
     await t.parar(); await claude.parar(); await van.parar();

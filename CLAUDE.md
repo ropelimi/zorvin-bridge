@@ -4754,6 +4754,43 @@ Uma regra só (`regraDosAssuntosDaEquipe`), nas três regras do Quazar:
 
 Prova: seções 62, 111 e 123 conferem a regra no pedido de cada uma.
 
+### Sem falar de processo arquivado, e o próximo passo de quem teve o nome limpo (08/12)
+
+Pedido do Dr. Jorge Mesquita, repassado pelo Rodrigo, com a foto de uma
+resposta do Quazar que listava ao cliente os processos "arquivados, ou seja,
+encerrados": *"conseguiríamos fazer alguns ajustes no Quazar, como por exemplo,
+retirar a menção sobre processos arquivados?"*, e *"uma mensagem mais positiva
+e com chances de reativação (de acordo com cada caso)"*, com o exemplo: os
+processos que tiveram a decisão para limpar o nome, o pedido de conferir o
+Serasa e o Banco Central (os bancos limpam o Serasa e deixam o histórico do
+Bacen) com as senhas do Serasa e do gov.br, e os demais em recurso.
+
+Uma regra nova, `regraDosProcessosEncerrados`, dentro de `regraDoCaso` (e por
+ela nas quatro: a sugestão, a noite, o dia e quem espera):
+
+- **nunca diz que um processo foi arquivado, encerrado, extinto ou baixado**, e
+  não lista os arquivados: soa como derrota, mesmo quando não é;
+- **a decisão que mandou limpar o nome é dita**, de forma positiva e dizendo
+  contra quem, sem dizer que a causa está ganha e sem valor. **Só se o caso
+  mostrar** (andamento, intimação ou documento aberto), nunca deduzida pelo
+  status ou pelo tipo da ação;
+- **logo depois, o próximo passo**: conferir o Serasa e o Banco Central, e
+  pedir as senhas do Serasa e do gov.br (a senha já era liberada desde 26/11;
+  o código que chega no celular continua de fora quando ele escreve sozinho);
+- **os que seguem, agrupados em palavras simples** ("os demais estão em
+  recurso, aguardando a decisão do juiz"), e a equipe segue acompanhando;
+- **a régua dos resultados (19/11) ganhou uma exceção só**, a decisão de limpar
+  o nome, escrita na regra dos assuntos da equipe e nas quatro linhas que
+  mandavam não contar a sentença.
+
+**Fica de fora, e é decisão:** o caso continua chegando inteiro à IA, com os
+arquivados: é dele que sai a decisão de limpar o nome, que muitas vezes está
+num processo já encerrado. Quem segura é a regra, e não um corte no caso. No
+ramo `geral` a regra inteira sai (`LINHA_DO_RAMO_ADVOCACIA`).
+
+Prova: as seções 111 (a noite), 146 (a sugestão), 149 (quem espera e o dia)
+conferem a regra nas quatro (`temARegraDosEncerrados`).
+
 ### O "Sugerir resposta" fica marcado, e tem relatório (script 060, 18/11)
 
 Pedido do Rodrigo: *"Quando for usado o 'Sugerir resposta' eu preciso saber
