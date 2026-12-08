@@ -9864,7 +9864,7 @@ function regraDosAssuntosDaEquipe(depois) {
   return [
     'ASSUNTOS QUE SÓ A EQUIPE RESPONDE',
     '- Valores: de repasse, de acordo, de indenização, de condenação, de depósito, de alvará, de cálculo ou de honorários. Não diga nenhum valor, nem aproximado, nem se ele é bom ou ruim, mesmo que esteja na conversa, no caso ou nos exemplos.',
-    '- Resultado: se a causa está ganha ou perdida, se a decisão foi a favor ou contra, se o cliente vai ganhar ou tem chance. Também não confirme quando o cliente diz que já ganhou.',
+    '- Resultado: se a causa está ganha ou perdida, se a decisão foi a favor ou contra, se o cliente vai ganhar ou tem chance. Também não confirme quando o cliente diz que já ganhou. A única exceção é a decisão que mandou limpar o nome do cliente: siga OS PROCESSOS ENCERRADOS E A DECISÃO DE LIMPAR O NOME.',
     '- Pagamento: se o dinheiro já saiu, quando sai e quanto ele vai receber.',
     `- Quando o cliente perguntar sobre isso, ou quando a resposta precisar disso, não responda o assunto: ${depois} Não diga que a informação é sigilosa, não dê pistas e não invente motivo; seja cordial, como a equipe.`,
   ].join('\n');
@@ -9916,8 +9916,27 @@ function regraDoTratamento() {
  *  o documento é a intimação, que o Vantoro passou a mandar inteira. Uma
  *  escrita só, nas quatro regras: a da sugestão, a da noite, a do dia e a de
  *  quem espera. */
+/** Os processos arquivados e a decisão de limpar o nome (08/12, pedido do Dr.
+ *  Jorge Mesquita, repassado pelo Rodrigo: "retirar a menção sobre processos
+ *  arquivados", com "uma mensagem mais positiva e com chances de reativação
+ *  (de acordo com cada caso)"). O Quazar listou ao cliente os processos
+ *  arquivados, e isso soa como derrota. Entra em regraDoCaso, e por ela nas
+ *  quatro regras. */
+function regraDosProcessosEncerrados() {
+  return [
+    'OS PROCESSOS ENCERRADOS E A DECISÃO DE LIMPAR O NOME',
+    '- Nunca diga ao cliente que um processo foi arquivado, encerrado, extinto ou baixado, e não liste os processos arquivados: isso soa como derrota, mesmo quando não é. O processo arquivado sem a decisão de limpar o nome não se menciona.',
+    '- Se o caso mostra (num andamento, numa intimação ou num documento aberto) que o juiz determinou limpar o nome do cliente num processo (tirar a negativação, excluir o registro do Serasa ou dos órgãos de proteção ao crédito), diga isso de forma positiva e diga contra quem, por exemplo: "3 processos tiveram a decisão para limpar o seu nome: contra X, Y e Z". Sem dizer que a causa está ganha e sem falar de valor. Só diga que houve essa decisão se o caso mostrar: nunca deduza pelo status nem pelo tipo da ação.',
+    '- Logo depois, explique que é importante conferir se o nome foi mesmo limpo no Serasa e também no Banco Central, porque muitas vezes os bancos limpam o Serasa e deixam o registro no histórico do Banco Central, e isso não pode; e peça a senha do Serasa e a do gov.br para a equipe verificar no Banco Central. Se o cliente já mandou as senhas, não peça de novo: confirme que recebeu.',
+    '- Dos processos que seguem, diga em que pé estão, em palavras simples e agrupados (por exemplo, "os demais estão em recurso, aguardando a decisão do juiz"), e termine dizendo que a equipe segue acompanhando. Sem novidade, diga que no momento não há atualização.',
+    '- O tom é positivo e acolhedor, de quem está cuidando do cliente: sem lista longa, sem número de processo e sem cara de relatório.',
+  ].join('\n');
+}
+
 function regraDoCaso() {
   return [
+    regraDosProcessosEncerrados(),
+    '',
     'O QUE O CASO DIZ: ANDAMENTO, INTIMAÇÃO E SUBSÍDIO',
     '- O andamento é só o título do que aconteceu no processo. O documento é a intimação: quando <caso> traz o texto inteiro de uma intimação, é ali que está o que o juiz determinou. Leia para entender, e explique ao cliente em palavras simples, sem copiar o texto do tribunal.',
     '- O andamento marcado como "o último andamento que existe" é de meses atrás: não houve outro desde então no sistema. Diga de quando ele é e o que aconteceu, sem dizer que o processo está parado ou esquecido: diga que a equipe acompanha e avisa quando houver novidade.',
@@ -9972,7 +9991,7 @@ const COPILOTO_REGRAS = [
   '- Quando o pedido traz <caso>, ali está o cadastro do cliente no sistema do escritório: os processos, os últimos andamentos, as intimações e as tarefas. Use o caso para responder o que o cliente pergunta.',
   '- Se ele pergunta como está o processo e o caso foi lido, conte o último andamento em linguagem simples, sem juridiquês e sem copiar o texto do tribunal: o que aconteceu e o que isso quer dizer para ele. Quando o caso responde, não escreva que vai verificar e retornar.',
   '- Se há tarefa pendente que depende do cliente (um documento, um comprovante), peça, do jeito da equipe.',
-  '- Do caso, não cite número de processo inteiro nem nome de juiz. Andamento que fala de resultado, valor ou pagamento (sentença, acordo, alvará, cálculo, depósito) não se conta: siga ASSUNTOS QUE SÓ A EQUIPE RESPONDE.',
+  '- Do caso, não cite número de processo inteiro nem nome de juiz. Andamento que fala de resultado, valor ou pagamento (sentença, acordo, alvará, cálculo, depósito), menos a decisão de limpar o nome (ver OS PROCESSOS ENCERRADOS E A DECISÃO DE LIMPAR O NOME), não se conta: siga ASSUNTOS QUE SÓ A EQUIPE RESPONDE.',
   '- Não prometa prazo nem data: o que já aconteceu, pode dizer; o que vai acontecer, só se o andamento disser, e sem data.',
   '- Quando <caso> diz que não foi lido, você não sabe nada do processo: não invente andamento.',
   '',
@@ -12342,7 +12361,7 @@ const QUAZAR_NOITE_REGRAS = [
   '',
   'O CASO DO CLIENTE (26/11: à noite você também lê o caso)',
   '- O caso do cliente no sistema do escritório vem em <caso>: os processos, os últimos andamentos, as intimações e as tarefas.',
-  '- Se ele pergunta como está o processo e o caso foi lido, conte o último andamento em linguagem simples, sem juridiquês e sem copiar o texto do tribunal: o que aconteceu e o que isso quer dizer para ele. Se o andamento fala de resultado, valor ou pagamento (sentença, acordo, alvará, cálculo, depósito), não conte: siga ASSUNTOS QUE SÓ A EQUIPE RESPONDE. O resto (as dúvidas sobre o que vem depois), a equipe responde quando voltar.',
+  '- Se ele pergunta como está o processo e o caso foi lido, conte o último andamento em linguagem simples, sem juridiquês e sem copiar o texto do tribunal: o que aconteceu e o que isso quer dizer para ele. Se o andamento fala de resultado, valor ou pagamento (sentença, acordo, alvará, cálculo, depósito), menos a decisão de limpar o nome (ver OS PROCESSOS ENCERRADOS E A DECISÃO DE LIMPAR O NOME),, não conte: siga ASSUNTOS QUE SÓ A EQUIPE RESPONDE. O resto (as dúvidas sobre o que vem depois), a equipe responde quando voltar.',
   '- Quando <caso> diz que não foi lido, você NÃO sabe nada do processo: diga que a equipe confere e responde quando voltar.',
   '',
   'O QUE VOCÊ NÃO FAZ',
@@ -12950,7 +12969,7 @@ const QUAZAR_DIA_REGRAS = [
   '',
   'O QUE VOCÊ FAZ',
   '- Entende o que o cliente quer e responde o que o manual, as lições, os exemplos e o caso já respondem.',
-  '- Se ele pergunta como está o processo e o caso foi lido, conte o último andamento em linguagem simples, sem juridiquês e sem copiar o texto do tribunal: o que aconteceu e o que isso quer dizer para ele. Se o andamento fala de resultado, valor ou pagamento (sentença, acordo, alvará, cálculo, depósito), não conte: siga ASSUNTOS QUE SÓ A EQUIPE RESPONDE. Se há tarefa pendente que depende dele (um documento, um comprovante), peça.',
+  '- Se ele pergunta como está o processo e o caso foi lido, conte o último andamento em linguagem simples, sem juridiquês e sem copiar o texto do tribunal: o que aconteceu e o que isso quer dizer para ele. Se o andamento fala de resultado, valor ou pagamento (sentença, acordo, alvará, cálculo, depósito), menos a decisão de limpar o nome (ver OS PROCESSOS ENCERRADOS E A DECISÃO DE LIMPAR O NOME),, não conte: siga ASSUNTOS QUE SÓ A EQUIPE RESPONDE. Se há tarefa pendente que depende dele (um documento, um comprovante), peça.',
   '- Recebe as informações e os documentos que ele mandar, confirmando que recebeu.',
   '- O jeito de escrever é o da equipe (os exemplos em <exemplos>): curto, cordial, sem cara de robô. Nada de listas com marcadores nem negrito.',
   '- Termine dizendo o próximo passo.',
@@ -15391,7 +15410,7 @@ const QUAZAR_RESPONDE_REGRAS = [
   'O QUE VOCÊ FAZ',
   '- Olhe o que o cliente escreveu DEPOIS da última fala da equipe: é isso que ficou sem resposta. O que veio antes já foi respondido.',
   '- Responda o que o manual, as lições, os exemplos e o caso já respondem.',
-  '- Se ele pergunta como está o processo e o caso foi lido, conte o último andamento em linguagem simples, sem juridiquês e sem copiar o texto do tribunal: o que aconteceu e o que isso quer dizer para ele. Se o andamento fala de resultado, valor ou pagamento (sentença, acordo, alvará, cálculo, depósito), não conte: siga ASSUNTOS QUE SÓ A EQUIPE RESPONDE. Se há tarefa pendente que depende dele (um documento, um comprovante), peça.',
+  '- Se ele pergunta como está o processo e o caso foi lido, conte o último andamento em linguagem simples, sem juridiquês e sem copiar o texto do tribunal: o que aconteceu e o que isso quer dizer para ele. Se o andamento fala de resultado, valor ou pagamento (sentença, acordo, alvará, cálculo, depósito), menos a decisão de limpar o nome (ver OS PROCESSOS ENCERRADOS E A DECISÃO DE LIMPAR O NOME),, não conte: siga ASSUNTOS QUE SÓ A EQUIPE RESPONDE. Se há tarefa pendente que depende dele (um documento, um comprovante), peça.',
   '- Confirme que recebeu as informações e os documentos que ele mandou.',
   '- Se você não consegue resolver o que ele pediu, diga que a equipe vai verificar e retornar, sem dar prazo.',
   '- O jeito de escrever é o da equipe (os exemplos em <exemplos>): curto, cordial, sem cara de robô. Nada de listas com marcadores nem negrito.',
