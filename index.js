@@ -17145,6 +17145,22 @@ const CAPTACAO_ATE = Number.isFinite(Number(process.env.CAPTACAO_ATE)) && proces
 const CAPTACAO_DOMINGO = /^(sim|1|true)$/i.test(String(process.env.CAPTACAO_DOMINGO || ''));
 const CAPTACAO_REENVIO_MS = Number(process.env.CAPTACAO_REENVIO_MS) || 30 * 60 * 1000;
 const CAPTACAO_TENTATIVAS = 3;
+// QUEM A UNG JÁ ATENDEU NÃO RECEBE (09/12), pedido do Rodrigo: *"As mensagens
+// que serão enviadas automaticamente, não devem ser enviadas para quem a UNG
+// já enviou mensagem"*, e *"podem ser enviadas para quem a UNG enviou
+// mensagem mas o contato não respondeu"*. O status de atendimento da UNG vem
+// em cada aluno (`ung.codigo`): 1 · mandou mensagem e a UNG não respondeu;
+// 2 · recebeu informações e não respondeu; 3 · sem interesse; 4 · matriculado;
+// 5 · não tem prova. Recebem só os códigos desta lista (padrão 1 e 2). O
+// sistema da UNG libera só o 1 na lista dos pendentes, e por isso a ponte pede
+// também a lista "ung" e aproveita dela os códigos liberados.
+const CAPTACAO_UNG_LIBERADOS = String(process.env.CAPTACAO_UNG_LIBERADOS || '1,2')
+  .split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n));
+function ungLibera(aluno) {
+  const u = aluno && aluno.ung;
+  if (!u) return true;
+  return u.codigo != null && CAPTACAO_UNG_LIBERADOS.includes(Number(u.codigo));
+}
 
 /** A situação do Zorvin e o nome dela no sistema da UNG. */
 const CAPTACAO_PARA_A_UNG = { enviada: 'enviada', falhou: 'falhou', respondeu: 'respondeu', saiu: 'sair' };
@@ -17259,7 +17275,16 @@ async function buscarAlunosDaCaptacao() {
       console.log(`Captação: o sistema da UNG não respondeu a lista (${r.status || r.erro}).`);
       return;
     }
-    const alunos = r.corpo.alunos.filter((a) => a && a.id && a.zap && a.mensagem && a.mensagem.texto);
+    // OS QUE A UNG JÁ ATENDEU E FICAM LIBERADOS (o status 2, 09/12). Sem esta
+    // lista, os pendentes seguem sozinhos.
+    let atendidos = [];
+    if (CAPTACAO_UNG_LIBERADOS.some((n) => n !== 1)) {
+      const ru = await chamarCaptacao('/alunos?situacao=ung');
+      if (ru.status === 200 && ru.corpo && Array.isArray(ru.corpo.alunos)) atendidos = ru.corpo.alunos;
+      else console.log(`Captação: o sistema da UNG não respondeu a lista dos já atendidos (${ru.status || ru.erro}); sigo só com os pendentes.`);
+    }
+    const alunos = [...r.corpo.alunos, ...atendidos]
+      .filter((a) => a && a.id && a.zap && a.mensagem && a.mensagem.texto && ungLibera(a));
     if (!alunos.length) return;
     const ids = alunos.map((a) => String(a.id));
     const { data: jaVistos, error: erroDosVistos } = await supabase.from('zorvin_captacao')

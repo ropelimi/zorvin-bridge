@@ -33174,7 +33174,9 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
         if (req.headers.authorization !== "Bearer cbu_de_mentira") { res.writeHead(401); return res.end("{}"); }
         if (req.method === "GET" && u.pathname === "/api/integracao/v1/alunos") {
           res.writeHead(200, { "Content-Type": "application/json" });
-          return res.end(JSON.stringify({ alunos, total: alunos.length, seq: 9, configurado: true }));
+          const sit = u.searchParams.get("situacao") || "pendente";
+          const daLista = alunos.filter((a) => sit === "todas" || ((a.envio && a.envio.situacao) || "pendente") === sit);
+          return res.end(JSON.stringify({ alunos: daLista, total: daLista.length, seq: 9, configurado: true }));
         }
         if (req.method === "GET" && u.pathname === "/api/integracao/v1/cursos") {
           if (!cursos || estado.cursosFalham) { res.writeHead(500); return res.end("{}"); }
@@ -33388,6 +33390,25 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
       ok("…vencido, ele é perguntado de novo", pedidosCursos() === 2, String(pedidosCursos()));
       ok("…e, com o sistema da UNG falhando, fica o último catálogo que deu certo", r3.status === 200 && /Pedagogia \(EAD\)/.test(t3), t3.slice(0, 300));
     } finally { await t.parar(); await ung.parar(); await claude.parar(); }
+  }
+  // ---- 169i. quem a UNG já atendeu: só os status 1 e 2 recebem ----
+  {
+    const comUng = (id, zap, cod, sit) => ({ ...aluno(id, zap, "ALUNO " + id), ung: { codigo: cod, texto: `${cod} · status` }, envio: { situacao: sit } });
+    const LISTA = [comUng("u-1", "5511987650021", 1, "pendente"), comUng("u-2", "5511987650022", 2, "ung"),
+                   comUng("u-3", "5511987650023", 3, "ung"), comUng("u-4", "5511987650024", 4, "pendente"),
+                   comUng("u-5", "5511987650025", 5, "ung")];
+    const ung = await subirUng(LISTA);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [] } });
+    try {
+      await ate(() => envios(ung, "u-1").includes("enviada") && envios(ung, "u-2").includes("enviada"));
+      await espera(1200);
+      const ids = (t.sb.dados.fila_envio || []).filter((f) => f.captacao_aluno_id).map((f) => f.captacao_aluno_id).sort();
+      ok("169i a ponte pede também a lista dos que a UNG já atendeu", ung.pedidos.some((p) => p.metodo === "GET" && /situacao=ung/.test(p.busca)),
+         JSON.stringify(ung.pedidos.map((p) => p.busca)));
+      ok("…o status 1 (a UNG não respondeu) e o 2 (recebeu e não respondeu) recebem", ids.includes("u-1") && ids.includes("u-2"), JSON.stringify(ids));
+      ok("…o 3 (sem interesse) e o 5 (não tem prova) não recebem", !ids.includes("u-3") && !ids.includes("u-5"), JSON.stringify(ids));
+      ok("…e o 4 (matriculado) não recebe nem vindo entre os pendentes", !ids.includes("u-4"), JSON.stringify(ids));
+    } finally { await t.parar(); await ung.parar(); }
   }
 }
 
