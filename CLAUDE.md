@@ -1948,6 +1948,25 @@ citação de foto ou áudio deve trazer outra forma em `quotedMessage`, e a pré
 pode sair vazia — a bolha então não mostra a citação, que é o comportamento de
 hoje (sem piora). Fechar isso depende de um evento real desse caso.
 
+### A citação de outros formatos (09/12)
+
+Relato do Rodrigo, com as fotos do WhatsApp e do Zorvin lado a lado: num grupo,
+a resposta do cliente aparecia no Zorvin sem a citação. **Não era o grupo: era
+o formato da citada.** Medido nos eventos daquele grupo (só os nomes dos
+campos): a citação de um texto com menção ou link vem em
+`quotedMessage.extendedTextMessage.text`, e a de áudio, documento e foto, em
+`audioMessage`, `documentMessage` e `imageMessage`. Só `conversation` era lido:
+o elo (`responder_id_uazapi`) entrava, a prévia não, e a bolha não mostrava a
+citação. Nos grupos as menções são comuns, e por isso parecia coisa de grupo.
+
+`textoDaCitada` lê todos: o texto (`conversation`, `extendedTextMessage`), a
+legenda da foto e do vídeo (ou "📷 Foto", "🎥 Vídeo"), "🎤 Mensagem de voz", o
+nome do documento ("📄 pauta.pdf", também em `documentWithCaptionMessage`),
+"Figurinha", o contato e a localização. As mensagens de antes foram
+completadas pelo conector, a partir dos eventos guardados.
+
+Prova: seção 54, a cena dos outros formatos (seis citadas).
+
 ## A espera do cliente — a coluna que o gatilho mantém
 
 Pedido de 25/09: as atendentes do SAC trabalham de baixo para cima numa lista

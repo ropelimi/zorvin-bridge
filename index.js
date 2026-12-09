@@ -4366,6 +4366,31 @@ function segundosDaMidia(m, tipo) {
 // ============================================================
 function ehObjeto(v) { return v && typeof v === 'object' && !Array.isArray(v); }
 
+/** A PRÉVIA DA MENSAGEM CITADA, em qualquer formato que o WhatsApp mande (09/12).
+ *  Só `conversation` era lido, e a citação de um texto com menção ou link
+ *  (`extendedTextMessage`, o comum nos grupos), de um áudio, de um documento
+ *  ou de uma foto entrava sem prévia: a bolha não mostrava a citação. */
+function textoDaCitada(citada) {
+  if (!ehObjeto(citada)) return null;
+  const limpo = (t) => (typeof t === 'string' && t.trim() ? t.trim() : null);
+  const doc = ehObjeto(citada.documentMessage) ? citada.documentMessage
+    : (ehObjeto(citada.documentWithCaptionMessage) && ehObjeto(citada.documentWithCaptionMessage.message)
+       && ehObjeto(citada.documentWithCaptionMessage.message.documentMessage))
+      ? citada.documentWithCaptionMessage.message.documentMessage : null;
+  const de = (k) => (ehObjeto(citada[k]) ? citada[k] : null);
+  return limpo(citada.conversation)
+    || limpo(citada.text) || limpo(citada.caption)
+    || (de('extendedTextMessage') && limpo(de('extendedTextMessage').text))
+    || (de('imageMessage') && (limpo(de('imageMessage').caption) || '📷 Foto'))
+    || (de('videoMessage') && (limpo(de('videoMessage').caption) || '🎥 Vídeo'))
+    || (de('audioMessage') && '🎤 Mensagem de voz')
+    || (doc && (limpo(doc.caption) || `📄 ${limpo(doc.fileName) || limpo(doc.title) || 'Documento'}`))
+    || (de('stickerMessage') && 'Figurinha')
+    || (de('contactMessage') && `👤 ${limpo(de('contactMessage').displayName) || 'Contato'}`)
+    || ((de('locationMessage') || de('liveLocationMessage')) && '📍 Localização')
+    || null;
+}
+
 function extrairResposta(m) {
   if (!m) return null;
   // SÓ OBJETOS. `m.quoted` fica de fora desta lista de propósito: neste
@@ -4390,7 +4415,7 @@ function extrairResposta(m) {
     || m.quotedMessageId || null;
 
   const texto =
-    (citada && (citada.conversation || citada.text || citada.caption))
+    textoDaCitada(citada)
     || (ctx && (ctx.text || ctx.body || ctx.caption))
     || (typeof (ctx && ctx.quotedMessage) === 'string' ? ctx.quotedMessage : null)
     || null;
