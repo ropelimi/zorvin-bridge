@@ -8283,6 +8283,52 @@ console.log("\n54. A citação que a Uazapi manda");
 }
 
 {
+  // OS OUTROS FORMATOS DA CITADA (09/12). Medido nos eventos de um grupo do
+  // escritório (só os nomes dos campos): a citação de um texto com menção vem
+  // como `extendedTextMessage`, e as de áudio e documento, como
+  // `audioMessage` e `documentMessage`. Só `conversation` era lido, e a bolha
+  // ficava sem a citação.
+  const casos = [
+    ["CIT-MENCAO", { extendedTextMessage: { text: "@Fulano me mande a lista" } }, "@Fulano me mande a lista"],
+    ["CIT-AUDIO", { audioMessage: { seconds: 11, ptt: true } }, "🎤 Mensagem de voz"],
+    ["CIT-DOC", { documentMessage: { fileName: "pauta.pdf" } }, "📄 pauta.pdf"],
+    ["CIT-DOC2", { documentWithCaptionMessage: { message: { documentMessage: { fileName: "lista.pdf" } } } }, "📄 lista.pdf"],
+    ["CIT-FOTO", { imageMessage: { caption: "" } }, "📷 Foto"],
+    ["CIT-FOTO-LEGENDA", { imageMessage: { caption: "o print" } }, "o print"],
+  ];
+  const t = await subirTudo({}, {
+    tabelas: {
+      contatos: [{ id: 1, numero: "120363000000000001", nome: "Grupo" }],
+      conversas: [{ id: 1, advogado_id: TELEFONE.id, contato_id: 1, nao_lidas: 0,
+                    ultima_atividade: new Date().toISOString() }],
+    },
+  });
+  let n = 0;
+  for (const [texto, quotedMessage] of casos) {
+    n++;
+    await fetch(`http://127.0.0.1:${t.porta}/webhook`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        EventType: "messages", owner: TELEFONE.numero,
+        chat: { phone: "120363000000000001", wa_name: "Grupo" },
+        message: { messageid: `CITX${n}`, text: texto, type: "text", owner: TELEFONE.numero,
+                   chatid: "120363000000000001@g.us", fromMe: false, quoted: `QQQ${n}`,
+                   sender: "111@lid", sender_lid: "111@lid", senderName: "Fulano",
+                   content: { text: texto, contextInfo: { stanzaID: `QQQ${n}`, participant: "111@lid", quotedMessage } },
+                   messageType: "ExtendedTextMessage", wasSentByApi: false, messageTimestamp: Date.now() },
+      }),
+    });
+  }
+  await espera(1200);
+  for (const [texto, , previa] of casos) {
+    const msg = t.sb.dados.mensagens.find((m) => m.texto === texto);
+    ok(`a citação de ${texto} traz a prévia “${previa}”`, !!msg && msg.resposta_previa === previa,
+       JSON.stringify(msg && msg.resposta_previa));
+  }
+  await t.parar();
+}
+
+{
   // A MESMA RESPOSTA, MAS NOSSA — e esta cena é DERIVADA, não medida.
   //
   // Não há evento real deste caso em mãos. A primeira versão dela trocava só
