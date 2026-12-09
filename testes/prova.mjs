@@ -33255,7 +33255,8 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   const envios = (ung, id) => ung.pedidos.filter((p) => p.metodo === "POST" && p.caminho.endsWith(`/${id}/envio`)).map((p) => p.json && p.json.situacao);
   const ate = async (cond, ms = 10000) => { const fim = Date.now() + ms; while (Date.now() < fim) { if (cond()) return true; await espera(150); } return cond(); };
   const ENV = (ung) => ({ CAPTACAO_API_URL: ung.url, CAPTACAO_API_TOKEN: "cbu_de_mentira", CAPTACAO_INTERVALO_MS: "400",
-                          CAPTACAO_PRIMEIRA_MS: "300", CAPTACAO_RESPOSTAS_MS: "400", CAPTACAO_DE: "0", CAPTACAO_ATE: "24", CAPTACAO_DOMINGO: "sim" });
+                          CAPTACAO_PRIMEIRA_MS: "300", CAPTACAO_RESPOSTAS_MS: "400", CAPTACAO_DE: "0", CAPTACAO_ATE: "24", CAPTACAO_DOMINGO: "sim",
+                          CAPTACAO_ESPACO_MS: "0" });
 
   // ---- 169a. manda, uma vez, e conta ao sistema da UNG ----
   {
@@ -33496,6 +33497,92 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
       ok("…o status 1 (a UNG não respondeu) e o 2 (recebeu e não respondeu) recebem", ids.includes("u-1") && ids.includes("u-2"), JSON.stringify(ids));
       ok("…o 3 (sem interesse) e o 5 (não tem prova) não recebem", !ids.includes("u-3") && !ids.includes("u-5"), JSON.stringify(ids));
       ok("…e o 4 (matriculado) não recebe nem vindo entre os pendentes", !ids.includes("u-4"), JSON.stringify(ids));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+
+  // ---- 169k. o ritmo, depois do bloqueio de 09/12 (090) ----
+  const daCaptacao = (t) => (t.sb.dados.fila_envio || []).filter((f) => f.captacao_aluno_id);
+  {
+    // a linha caída: a função do 070 é perguntada com p_advogado, e segura o envio
+    const perguntas = [];
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [] },
+      rpcs: { zorvin_linha_caida_desde: (corpo) => { perguntas.push(corpo); return corpo && corpo.p_advogado
+        ? { corpo: new Date(Date.now() - 600000).toISOString() }
+        : { status: 404, corpo: { code: "PGRST202", message: "Could not find the function" } }; } } });
+    try {
+      await ate(() => perguntas.length >= 2, 6000);
+      await espera(800);
+      ok("169k a linha caída é perguntada com p_advogado", perguntas.length > 0 && perguntas.every((c) => c && c.p_advogado && !("p_telefone" in c)), JSON.stringify(perguntas.slice(0, 2)));
+      ok("…e, caída, nada vai para a fila", daCaptacao(t).length === 0, String(daCaptacao(t).length));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+  {
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [], zorvin_captacao_ritmo: [{ id: true, ligada: false }] } });
+    try {
+      await espera(2000);
+      ok("…com o ritmo pausado (ligada falsa), nada vai para a fila", daCaptacao(t).length === 0, String(daCaptacao(t).length));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+  {
+    // o teto do dia, e o aquecimento: 19 já foram hoje, e o 1º dia deixa 20
+    const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const jaForam = Array.from({ length: 19 }, (_, i) => ({ aluno_id: `antigo-${i}`, situacao: "enviada", tentativas: 1,
+      enfileirada_em: new Date(Date.now() - 2 * 3600000).toISOString(), atualizado_em: new Date().toISOString() }));
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: jaForam, zorvin_captacao_ritmo: [{ id: true, ligada: true, aquecer_desde: hoje }] } });
+    try {
+      await ate(() => daCaptacao(t).length >= 1, 6000);
+      await espera(1500);
+      ok("…no 1º dia de aquecimento, no máximo 20 por dia (19 já foram, vai 1)", daCaptacao(t).length === 1, String(daCaptacao(t).length));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+  {
+    const amanha = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() + 86400000));
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [], zorvin_captacao_ritmo: [{ id: true, ligada: true, aquecer_desde: amanha }] } });
+    try {
+      await espera(2000);
+      ok("…o aquecimento que começa amanhã não manda hoje", daCaptacao(t).length === 0, String(daCaptacao(t).length));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+  {
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [], zorvin_captacao_ritmo: [{ id: true, ligada: true, por_dia: 2 }] } });
+    try {
+      await ate(() => daCaptacao(t).length >= 2, 6000);
+      await espera(1500);
+      ok("…o teto por dia do ritmo segura (2)", daCaptacao(t).length === 2, String(daCaptacao(t).length));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+  {
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo({ ...ENV(ung), CAPTACAO_ESPACO_MS: "60000" }, { tabelas: { zorvin_captacao: [] } });
+    try {
+      await ate(() => daCaptacao(t).length >= 1, 6000);
+      await espera(1500);
+      ok("…uma mensagem por vez, com espaço entre elas", daCaptacao(t).length === 1, String(daCaptacao(t).length));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+  {
+    // quem não tem WhatsApp não é tentado de novo; quem falhou pela linha caída volta, sem contar tentativa
+    const velho = new Date(Date.now() - 2 * 3600000).toISOString();
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [
+      { aluno_id: "al-1", situacao: "falhou", tentativas: 1, informado: "falhou", enfileirada_em: velho, atualizado_em: velho,
+        erro: 'Uazapi respondeu 500: {"error":"the number 5511987650001@s.whatsapp.net is not on WhatsApp"}' },
+      { aluno_id: "al-2", situacao: "falhou", tentativas: 3, informado: "falhou", enfileirada_em: velho, atualizado_em: new Date().toISOString(),
+        erro: 'Uazapi respondeu 503: {"error":true,"message":"WhatsApp disconnected: session is not reconnectable"}' },
+    ] } });
+    try {
+      await ate(() => daCaptacao(t).some((f) => f.captacao_aluno_id === "al-2") && daCaptacao(t).some((f) => f.captacao_aluno_id === "al-3"), 8000);
+      await espera(1000);
+      const ids = daCaptacao(t).map((f) => f.captacao_aluno_id).sort();
+      ok("…quem não tem WhatsApp não é tentado de novo", !ids.includes("al-1"), JSON.stringify(ids));
+      ok("…quem falhou pela linha caída volta à fila, na hora, mesmo com 3 tentativas", ids.includes("al-2"), JSON.stringify(ids));
+      const l2 = (t.sb.dados.zorvin_captacao || []).find((c) => c.aluno_id === "al-2");
+      ok("…e a falha pela linha não conta tentativa", l2 && l2.tentativas === 3, JSON.stringify(l2 && l2.tentativas));
     } finally { await t.parar(); await ung.parar(); }
   }
 }

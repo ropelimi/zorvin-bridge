@@ -1753,7 +1753,7 @@ disto roda. As outras variáveis (opcionais): `CAPTACAO_TELEFONE` (sem ela, o
 `CAPTACAO_POR_HORA` (30), `CAPTACAO_DE`/`CAPTACAO_ATE` (8 e 20, Brasília, de
 segunda a sábado), `CAPTACAO_DOMINGO`, e, para a bancada, `CAPTACAO_INTERVALO_MS`
 (5 min), `CAPTACAO_PRIMEIRA_MS` (1 min), `CAPTACAO_RESPOSTAS_MS` (30 s),
-`CAPTACAO_REENVIO_MS` (30 min) e `CAPTACAO_CATALOGO_MS` (15 min). `CAPTACAO_UNG_LIBERADOS` (padrão `1,2`): os status da UNG que ainda recebem a mensagem.
+`CAPTACAO_REENVIO_MS` (30 min) e `CAPTACAO_CATALOGO_MS` (15 min), `CAPTACAO_POR_DIA` (sem teto) e `CAPTACAO_ESPACO_MS` (o espaço entre duas mensagens; sem ela, sorteado). `CAPTACAO_UNG_LIBERADOS` (padrão `1,2`): os status da UNG que ainda recebem a mensagem.
 
 | peça | o quê |
 |---|---|
@@ -1780,6 +1780,37 @@ segunda a sábado), `CAPTACAO_DOMINGO`, e, para a bancada, `CAPTACAO_INTERVALO_M
   da ponte. O painel tem o teto dele (`ManualDoCopiloto.jsx`).
 - **Começar devagar**: um número novo mandando muitas mensagens a quem não o tem
   na agenda pode ser bloqueado pelo WhatsApp.
+
+### O ritmo da captação, depois do bloqueio (script 090, 09/12)
+
+Em 09/12 o WhatsApp bloqueou por 24 horas o número da UNG para aparelhos
+conectados (o Zorvin), às 16h05 de Brasília, depois de ~70 primeiras mensagens
+do Concurso num dia só, de um número novo, para gente que não o tinha salvo.
+Pedido do Rodrigo: recomendações para não repetir, e "pode trabalhar nelas".
+
+**E a ponte não parou depois do bloqueio**: perguntava ao banco se a linha
+tinha caído com o argumento errado (`p_telefone`, e a função do 070 é
+`p_advogado`), a pergunta falhava calada, e 42 mensagens foram para a fila
+de um número desconectado. Corrigido.
+
+| peça | o quê |
+|---|---|
+| `zorvin_captacao_ritmo` (090) | uma linha só: `ligada` (falsa pausa o envio; as respostas continuam), `por_hora`, `por_dia` e `aquecer_desde`. Mudar o ritmo é uma linha de SQL, sem publicar nada. Sem linha, vale o das variáveis. Só a ponte alcança |
+| o aquecimento | do 1º ao 3º dia, até 20 por dia; do 4º ao 7º, 40; do 8º ao 14º, 60; depois, o `por_dia`. Antes do primeiro dia, nada sai |
+| o teto do dia | `por_dia` do ritmo, ou `CAPTACAO_POR_DIA` (sem ela, sem teto), contado no dia de Brasília |
+| uma por vez | uma mensagem por rodada, com um espaço sorteado desde a última (a hora dividida pelo teto, de 60% a 140%); `CAPTACAO_ESPACO_MS` fixa o espaço (a bancada usa 0) |
+| quem não tem WhatsApp | não é tentado de novo |
+| quem falhou pela linha caída | volta à fila assim que a linha volta, sem esperar os 30 minutos e sem contar tentativa |
+
+**Na UNG, o ritmo foi escrito pelo conector**: aquecimento a partir do dia
+do desbloqueio, com 10 por hora. O resto das recomendações (um número só
+para o envio, a primeira mensagem com uma pergunta e sem link, o perfil
+completo) é da UNG, e foi dito ao Rodrigo.
+
+Prova: seção 169, cenas 169k (a linha caída perguntada com `p_advogado`, a
+pausa, o aquecimento de hoje e o de amanhã, o teto do dia, uma por vez, quem
+não tem WhatsApp e quem falhou pela linha). As sabotagens do argumento
+errado e da volta de quem não tem WhatsApp são pegas.
 
 **Fica para a fase 2, e é decisão:** a passagem para a "Célula" com a nota
 "PRONTO PARA A CÉLULA" (o Quazar parando), as situações do aluno (Qualificado,
