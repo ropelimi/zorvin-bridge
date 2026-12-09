@@ -1748,7 +1748,7 @@ disto roda. As outras variáveis (opcionais): `CAPTACAO_TELEFONE` (sem ela, o
 `CAPTACAO_POR_HORA` (30), `CAPTACAO_DE`/`CAPTACAO_ATE` (8 e 20, Brasília, de
 segunda a sábado), `CAPTACAO_DOMINGO`, e, para a bancada, `CAPTACAO_INTERVALO_MS`
 (5 min), `CAPTACAO_PRIMEIRA_MS` (1 min), `CAPTACAO_RESPOSTAS_MS` (30 s),
-`CAPTACAO_REENVIO_MS` (30 min) e `CAPTACAO_CATALOGO_MS` (15 min).
+`CAPTACAO_REENVIO_MS` (30 min) e `CAPTACAO_CATALOGO_MS` (15 min). `CAPTACAO_UNG_LIBERADOS` (padrão `1,2`): os status da UNG que ainda recebem a mensagem.
 
 | peça | o quê |
 |---|---|
@@ -1759,6 +1759,7 @@ segunda a sábado), `CAPTACAO_DOMINGO`, e, para a bancada, `CAPTACAO_INTERVALO_M
 | `casoDaCaptacao` | sem Vantoro, os dados do aluno (cursos, turno, nota, a bolsa com os valores, a mensagem que ele recebeu) vão no `<caso>` do Quazar, nos quatro caminhos (sugestão, dia, noite, quem espera) |
 | o catálogo de cursos (09/12) | `GET /cursos` do sistema da UNG (os 49 cursos, presencial, semi e EAD, com valores, duração, diferenciais e o resumo de cada um) vai no `<caso>` de **todo** contato, do Concurso ou não, como "CATÁLOGO DE CURSOS E VALORES DA UNG" (`catalogoDaCaptacao`, `textoDoCatalogo`). Guardado 15 minutos (`CAPTACAO_CATALOGO_MS`); falhando, fica o último que deu certo, e a próxima tentativa espera um minuto. O manual diz que o catálogo vale mais que as tabelas dele |
 
+- **Quem a UNG já atendeu não recebe (09/12)**: o aluno traz o status da UNG (`ung.codigo`: 1 · mandou mensagem e a UNG não respondeu; 2 · recebeu informações e não respondeu; 3 · sem interesse; 4 · matriculado; 5 · não tem prova). Pedido do Rodrigo: *"podem ser enviadas para quem a UNG enviou mensagem mas o contato não respondeu"*. Recebem só os sem status e os de `CAPTACAO_UNG_LIBERADOS` (padrão 1 e 2), conferido pela ponte em cada aluno (`ungLibera`), venha ele da lista dos pendentes ou da dos já atendidos (`/alunos?situacao=ung`, pedida quando a lista libera algum código além do 1, porque o sistema da UNG põe o status 2 nela). A lista dos atendidos que falha não segura os pendentes. O sistema da UNG mostra o status 2 como "não enviar" enquanto `L.UNG_LIBERADOS` lá for `[1]`: quem muda é a equipe da UNG.
 - **Uma vez por aluno**: a linha de `zorvin_captacao` é reservada antes da fila
   (`upsert` com `ignoreDuplicates` pela chave do aluno). O que falhou volta a ser
   tentado depois de 30 minutos, até três vezes; a reserva sem fila sai.
@@ -1783,7 +1784,7 @@ Prova: seção 169, com um sistema da UNG de mentira (o token, a lista dos
 pendentes, a fila uma vez só, sem `readchat`, automática, "enviada" com a hora,
 "respondeu" com o texto, "sair" com a conversa arquivada e a nota, a frase comum
 que não é sair, "falhou" com o motivo, o teto por hora, o horário, sem o token,
-e o "Sugerir resposta" lendo os dados do aluno; 169h: o catálogo de cursos no caso de quem é e de quem não é do Concurso, guardado, e o último que deu certo quando o sistema da UNG falha). As sabotagens do `readchat` e
+e o "Sugerir resposta" lendo os dados do aluno; 169i: os status 1 e 2 recebem, o 3, o 4 e o 5 não, nem o 4 vindo entre os pendentes; 169h: o catálogo de cursos no caso de quem é e de quem não é do Concurso, guardado, e o último que deu certo quando o sistema da UNG falha). As sabotagens do `readchat` e
 da marca de automática são pegas.
 
 ## A conta da Nvoip guardada para a equipe (script 082, 03/12)
