@@ -5934,6 +5934,37 @@ desligado; a ficha que não vem; e o "Sugerir resposta" ligando e lendo o caso).
 já ligado da rodada passa, porque `identificarPeloCpf` também recusa o contato
 com `vantoro_cliente_id` (a segunda guarda, a régua de 25/09).
 
+### O Quazar lê o histórico do cliente em todos os telefones (09/12)
+
+Pedido do Rodrigo (aprovado em 01/12, confirmado em 09/12): o Quazar lê o
+histórico do contato em TODOS os telefones, e os outros números ligados à
+mesma ficha do Vantoro, numa linha do tempo só, com o nome do telefone em cada
+linha. O Acordos entra só para leitura, e ele responde sempre pelo telefone da
+conversa aberta.
+
+- **`outrasConversasDoCliente`**, chamada por `lerParaOCopiloto` (o "Sugerir
+  resposta", o "Pedir uma mudança", o "Melhorar o texto", a noite, o dia e
+  quem espera): as conversas do mesmo contato nos outros telefones e as dos
+  contatos com o mesmo `vantoro_cliente_id`, sem grupo; as 300 mensagens mais
+  recentes delas (`COPILOTO_TETO_DAS_OUTRAS`);
+- **lidas como quem pediu**: no "Sugerir resposta", a regra de acesso de
+  `conversas` deixa só os telefones que a atendente vê; no Quazar que escreve
+  sozinho (a chave da ponte), todos, o Acordos inclusive. **Ele continua sem
+  responder no Acordos**: quem decide onde ele responde são as chaves de cada
+  rotina, que não mudaram;
+- **no pedido**, cada linha de lá começa com `(telefone NOME)` (e `, outro
+  número do cliente (1234)`, só os 4 últimos dígitos), na ordem do tempo com
+  as desta conversa; um cabeçalho no alto (fora do corte) diz que ele responde
+  sempre por esta conversa e não diz ao cliente que leu outra, a não ser que
+  ele fale dela;
+- **só o texto vai ao pedido**: os arquivos abertos, o CPF da identificação, a
+  "primeira mensagem" e as conferências de antes de mandar continuam olhando
+  só esta conversa;
+- **a leitura que falha** não segura a resposta (uma linha no log). Nenhum SQL.
+
+Prova: seção 170 (o outro telefone, o outro número da ficha, sem o grupo, a
+ordem do tempo, o cabeçalho, sem a ficha, sem outra conversa, e a falha).
+
 ### O "Sugerir resposta": só a mensagem, e com o caso do cliente (25/11)
 
 Relato do Rodrigo, com a foto de uma conversa do SAC: o "Sugerir resposta" pôs

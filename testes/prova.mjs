@@ -33450,5 +33450,98 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   }
 }
 
+console.log("\n170. O Quazar lê o histórico do cliente em todos os telefones — a ponte");
+{
+  // Os nomes e números daqui são de mentira.
+  const pedidos = [];
+  const srv = http.createServer(async (req, res) => {
+    let corpo = ""; for await (const p of req) corpo += p;
+    let json = null; try { json = JSON.parse(corpo); } catch (_) { /* nulo */ }
+    pedidos.push(json);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ id: "msg", type: "message", role: "assistant", model: json && json.model,
+      content: [{ type: "text", text: "<mensagem>Certo!</mensagem>" }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } }));
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const claude = { url: `http://127.0.0.1:${srv.address().port}` };
+  const AGORA = Date.now();
+  const haMin = (m) => new Date(AGORA - m * 60000).toISOString();
+  const ACORDOS = { ...TELEFONE, id: "adv-acordos", nome: "Acordos 3", numero: "5567900000003" };
+  const tabelas = (comFicha) => ({
+    advogados: [{ ...TELEFONE }, ACORDOS],
+    contatos: [
+      { id: "k1", numero: "5571900000170", nome: "Bia", vantoro_cliente_id: comFicha ? 77 : null },
+      { id: "k2", numero: "5571900009999", nome: "Bia 2", vantoro_cliente_id: comFicha ? 77 : null },
+      { id: "kg", numero: "grupo:abc", nome: "Grupo", vantoro_cliente_id: comFicha ? 77 : null },
+    ],
+    conversas: [
+      { id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", situacao: "aberto" },
+      { id: "c2", advogado_id: ACORDOS.id, contato_id: "k1", situacao: "aberto" },
+      { id: "c3", advogado_id: ACORDOS.id, contato_id: "k2", situacao: "aberto" },
+      { id: "cg", advogado_id: ACORDOS.id, contato_id: "kg", situacao: "aberto" },
+    ],
+    mensagens: [
+      { id: "m2", conversa_id: "c2", origem: "contato", tipo: "texto", texto: "ACORDO-ANTIGO mandei o RG", criado_em: haMin(600) },
+      { id: "m3", conversa_id: "c3", origem: "contato", tipo: "texto", texto: "OUTRO-NUMERO-TEXTO", criado_em: haMin(300) },
+      { id: "mg", conversa_id: "cg", origem: "contato", tipo: "texto", texto: "TEXTO-DO-GRUPO", criado_em: haMin(200) },
+      { id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Como está o meu processo?", criado_em: haMin(5) },
+    ],
+    zorvin_copiloto: [{ id: true, instrucoes: "MANUAL" }],
+    zorvin_copiloto_licoes: [], zorvin_copiloto_aprendido: [], zorvin_sugestoes: [], fila_envio: [],
+  });
+  const env = { ANTHROPIC_API_KEY: "sk-ant-de-mentira", ANTHROPIC_API_URL: claude.url, COPILOTO_PESQUISA: "desligada" };
+  const sugerir = (t) => fetch(`http://127.0.0.1:${t.porta}/copiloto/sugerir`, { method: "POST",
+    headers: { Authorization: "Bearer jwt-bom", "Content-Type": "application/json" }, body: JSON.stringify({ conversa_id: "c1" }) })
+    .then(async (r) => ({ status: r.status, corpo: await r.json().catch(() => null) })).catch((e) => ({ status: 0, corpo: { erro: e.message } }));
+  const pedidoDe = (p) => String((p && p.messages && p.messages[0] && p.messages[0].content) || "");
+  try {
+    {
+      const t = await subirTudo(env, { tabelas: tabelas(true) });
+      try {
+        const r = await sugerir(t);
+        const ped = pedidoDe(pedidos[pedidos.length - 1]);
+        ok("170a a sugestão sai", r.status === 200 && r.corpo && r.corpo.sugestao === "Certo!", JSON.stringify(r.corpo));
+        ok("…o pedido leva a conversa do mesmo contato no outro telefone, com o nome do telefone",
+           /\(telefone Acordos 3\) \[[^\]]+\] Cliente: ACORDO-ANTIGO/.test(ped), ped.slice(0, 1500));
+        ok("…e a do outro número ligado à mesma ficha, dizendo que é outro número",
+           /\(telefone Acordos 3, outro número do cliente \(9999\)\)[^\n]*OUTRO-NUMERO-TEXTO/.test(ped), ped.slice(0, 1500));
+        ok("…sem o grupo", !/TEXTO-DO-GRUPO/.test(ped), ped.slice(0, 1500));
+        ok("…numa linha do tempo só: a antiga antes da mensagem de agora",
+           ped.indexOf("ACORDO-ANTIGO") > -1 && ped.indexOf("ACORDO-ANTIGO") < ped.indexOf("OUTRO-NUMERO-TEXTO")
+           && ped.indexOf("OUTRO-NUMERO-TEXTO") < ped.indexOf("Como está o meu processo?"), ped.slice(0, 1500));
+        ok("…e o cabeçalho diz que ele responde sempre por esta conversa",
+           /junta o histórico do cliente em outros telefones do escritório: Acordos 3\./.test(ped) && /você responde SEMPRE por esta conversa/.test(ped), ped.slice(0, 800));
+      } finally { await t.parar(); }
+    }
+    {
+      const t = await subirTudo(env, { tabelas: tabelas(false) });
+      try {
+        const r = await sugerir(t);
+        const ped = pedidoDe(pedidos[pedidos.length - 1]);
+        ok("170b sem a ficha, só o mesmo contato entra (o outro número fica de fora)",
+           r.status === 200 && /ACORDO-ANTIGO/.test(ped) && !/OUTRO-NUMERO-TEXTO/.test(ped), ped.slice(0, 1500));
+      } finally { await t.parar(); }
+    }
+    {
+      const tb = tabelas(true);
+      tb.conversas = tb.conversas.filter((c) => c.id === "c1");
+      tb.mensagens = tb.mensagens.filter((m) => m.conversa_id === "c1");
+      const t = await subirTudo(env, { tabelas: tb });
+      try {
+        await sugerir(t);
+        const ped = pedidoDe(pedidos[pedidos.length - 1]);
+        ok("170c sem outra conversa, o pedido é o de sempre (sem o cabeçalho)", !/outros telefones do escritório/.test(ped), ped.slice(0, 600));
+      } finally { await t.parar(); }
+    }
+    {
+      const t = await subirTudo(env, { tabelas: tabelas(true), quebrar: (m, tab, busca) => (m === "GET" && tab === "contatos" && /vantoro_cliente_id|id=eq.k1/.test(busca) ? "falha de mentira" : null) });
+      try {
+        const r = await sugerir(t);
+        ok("170d a leitura do histórico que falha não segura a sugestão", r.status === 200 && r.corpo && r.corpo.sugestao === "Certo!", JSON.stringify(r.corpo));
+      } finally { await t.parar(); }
+    }
+  } finally { await new Promise((r) => srv.close(r)); }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);

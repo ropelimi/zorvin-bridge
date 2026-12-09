@@ -11076,14 +11076,78 @@ async function marcosDosAtendimentos(comoQuemPediu, conversaId) {
   return marcos;
 }
 
+/** O HISTÓRICO DO CLIENTE EM TODOS OS TELEFONES (09/12). Pedido do Rodrigo
+ *  (aprovado em 01/12, feito em 09/12): o Quazar lê as conversas do mesmo
+ *  contato nos outros telefones do escritório, e as dos outros números do
+ *  cliente ligados à mesma ficha do Vantoro (`vantoro_cliente_id`), numa linha
+ *  do tempo só, com o nome do telefone em cada linha. Lido COMO QUEM PEDIU: no
+ *  "Sugerir resposta", só os telefones que a atendente vê (a regra de acesso de
+ *  `conversas`); no Quazar que escreve sozinho (a chave da ponte), todos — o
+ *  Acordos inclusive, SÓ PARA LEITURA: ele continua sem responder lá, e
+ *  responde sempre pelo telefone da conversa aberta. Sem grupo. As 300 mais
+ *  recentes das outras (`COPILOTO_TETO_DAS_OUTRAS`). Falhando, a resposta sai
+ *  só com esta conversa: o histórico ajuda, e não segura a resposta.
+ *  Devolve as linhas prontas (marcas `outra`) e o cabeçalho (`fixo`). */
+const COPILOTO_TETO_DAS_OUTRAS = 300;
+async function outrasConversasDoCliente(cliente, conversa, conversaId, linha = linhaParaOCopiloto) {
+  try {
+    let contatoId = conversa && conversa.contato_id;
+    if (!contatoId) {
+      const { data, error } = await cliente.from('conversas').select('contato_id').eq('id', conversaId).limit(1);
+      if (error) throw error;
+      contatoId = data && data[0] && data[0].contato_id;
+    }
+    if (!contatoId) return [];
+    const { data: eu, error: e1 } = await cliente.from('contatos').select('*').eq('id', contatoId).limit(1);
+    if (e1) throw e1;
+    const contato = eu && eu[0];
+    if (!contato || String(contato.numero || '').startsWith('grupo:')) return [];
+    const contatos = new Map([[contato.id, contato]]);
+    if (contato.vantoro_cliente_id) {
+      const { data: mesmos, error: e2 } = await cliente.from('contatos').select('*')
+        .eq('vantoro_cliente_id', contato.vantoro_cliente_id).limit(20);
+      if (e2) throw e2;
+      for (const c of mesmos || []) if (!String(c.numero || '').startsWith('grupo:')) contatos.set(c.id, c);
+    }
+    const { data: convs, error: e3 } = await cliente.from('conversas')
+      .select('id, advogado_id, contato_id, advogado:advogado_id(nome)').in('contato_id', [...contatos.keys()]).limit(50);
+    if (e3) throw e3;
+    const outras = (convs || []).filter((c) => c.id !== conversaId);
+    if (!outras.length) return [];
+    const porConversa = new Map(outras.map((c) => [c.id, c]));
+    const { data: msgs, error: e4 } = await cliente.from('mensagens').select('*').in('conversa_id', [...porConversa.keys()])
+      .order('criado_em', { ascending: false }).order('id', { ascending: false }).limit(COPILOTO_TETO_DAS_OUTRAS);
+    if (e4) throw e4;
+    if (!(msgs || []).length) return [];
+    const nomeDoTelefone = (c) => cortarTexto(semAEtiqueta(String((c.advogado && c.advogado.nome) || 'outro telefone')), 60);
+    const telefones = [...new Set(outras.map(nomeDoTelefone))];
+    const itens = (msgs || []).map((m) => {
+      const c = porConversa.get(m.conversa_id);
+      const ct = contatos.get(c.contato_id);
+      const outroNumero = c.contato_id !== contato.id && ct && ct.numero ? `, outro número do cliente (${String(ct.numero).slice(-4)})` : '';
+      return { marco: true, outra: true, criado_em: m.criado_em, texto: `(telefone ${nomeDoTelefone(c)}${outroNumero}) ${linha(m)}` };
+    });
+    return [{ marco: true, fixo: true, criado_em: null, texto: `(Esta linha do tempo junta o histórico do cliente em outros telefones do escritório: ${telefones.join(', ')}. `
+      + 'As linhas que começam com "(telefone …)" são de lá; as outras são desta conversa. Use o que está lá para entender o caso e não pedir de novo o que o cliente já mandou, '
+      + 'mas você responde SEMPRE por esta conversa, e não diga ao cliente que leu outra conversa a não ser que ele fale dela.)' }, ...itens];
+  } catch (e) {
+    console.error('copiloto: não consegui ler o histórico do cliente nos outros telefones — leio só esta conversa', (e && e.code) || '', (e && e.message) || e);
+    return [];
+  }
+}
+
 /** As linhas da conversa no pedido (24/11): as mensagens (e o que a noite e
  *  o dia acrescentam) e as marcas dos atendimentos, na ordem em que
  *  aconteceram — a marca vem antes da mensagem da mesma hora (a que reabriu o
  *  atendimento). Cabem até COPILOTO_TETO_CONVERSA caracteres: o corte é pelo
  *  COMEÇO, e uma linha diz quantas mensagens antigas ficaram de fora (as
  *  marcas de antes do corte saem junto). */
-function conversaNoPedido(itens, linha, marcos = []) {
+function conversaNoPedido(itens, linha, marcosTodos = []) {
   const quando = (x) => { const t = Date.parse(x && x.criado_em); return Number.isNaN(t) ? 0 : t; };
+  // O CABEÇALHO DO HISTÓRICO DOS OUTROS TELEFONES (09/12) vai sempre no alto,
+  // fora do corte.
+  const fixos = (marcosTodos || []).filter((x) => x && x.fixo).map((x) => x.texto);
+  const marcos = (marcosTodos || []).filter((x) => !(x && x.fixo));
   const todos = [...(itens || []), ...(marcos || [])]
     .map((x, i) => ({ x, i }))
     .sort((a, b) => (quando(a.x) - quando(b.x)) || ((b.x.marco ? 1 : 0) - (a.x.marco ? 1 : 0)) || (a.i - b.i))
@@ -11095,11 +11159,11 @@ function conversaNoPedido(itens, linha, marcos = []) {
     usado += linhas[inicio - 1].length + 1;
     inicio -= 1;
   }
-  const ficaram = todos.slice(0, inicio).filter((x) => !x.marco).length;
+  const ficaram = todos.slice(0, inicio).filter((x) => !x.marco || x.outra).length;
   const cabem = linhas.slice(inicio);
-  return ficaram
+  return [...fixos, ...(ficaram
     ? [`(O começo desta conversa não coube aqui: ${ficaram} ${ficaram === 1 ? 'mensagem mais antiga ficou' : 'mensagens mais antigas ficaram'} de fora.)`, ...cabem]
-    : cabem;
+    : cabem)];
 }
 
 /** O que a sugestão e o ajuste leem, igual nos dois: a conversa inteira
@@ -11109,15 +11173,17 @@ function conversaNoPedido(itens, linha, marcos = []) {
  *  importa não veio. `semMensagensServe` (o "Melhorar o texto", 24/11): a
  *  conversa sem mensagem não é falha, porque o texto da atendente pode ser o
  *  primeiro dela. */
-async function lerParaOCopiloto(comoQuemPediu, conversa, conversaId, { semMensagensServe = false } = {}) {
-  const [lidas, manual, rapidas, departamento, licoes, marcos] = await Promise.all([
+async function lerParaOCopiloto(comoQuemPediu, conversa, conversaId, { semMensagensServe = false, linha = linhaParaOCopiloto } = {}) {
+  const [lidas, manual, rapidas, departamento, licoes, marcosDaConversa, outras] = await Promise.all([
     lerMensagensParaOCopiloto(comoQuemPediu, conversaId),
     lerManualDoCopiloto(),
     lerRapidasParaOCopiloto(),
     departamentoDoTelefone(comoQuemPediu, conversa.advogado_id),
     lerLicoesDoCopiloto(),
     marcosDosAtendimentos(comoQuemPediu, conversaId),
+    outrasConversasDoCliente(comoQuemPediu, conversa, conversaId, linha),
   ]);
+  const marcos = [...marcosDaConversa, ...outras];
   if (lidas.error) {
     console.error('copiloto: não consegui ler as mensagens', lidas.error.message);
     return { falha: { status: 502, corpo: { ok: false,
@@ -12534,7 +12600,7 @@ async function escreverANoite(item) {
   // `vantoro_nome` nasceram à mão, e pedi-las numa base sem elas daria 42703.
   const { data: contatos } = await supabase.from('contatos').select('*').eq('id', conversa.contato_id).limit(1);
   const contato = (contatos || [])[0] || conversa.contato || {};
-  const lido = await lerParaOCopiloto(supabase, conversa, item.conversa_id);
+  const lido = await lerParaOCopiloto(supabase, conversa, item.conversa_id, { linha: linhaDaNoite });
   if (lido.falha) {
     console.error('quazar à noite: não consegui ler o que a sugestão lê', lido.falha.corpo && lido.falha.corpo.erro);
     return { desfecho: 'tentar' };
@@ -13726,7 +13792,7 @@ async function escreverDeDia(item) {
   const conversa = conversas[0];
   const { data: contatos } = await supabase.from('contatos').select('*').eq('id', conversa.contato_id).limit(1);
   const contato = (contatos || [])[0] || conversa.contato || {};
-  const lido = await lerParaOCopiloto(supabase, conversa, item.conversa_id);
+  const lido = await lerParaOCopiloto(supabase, conversa, item.conversa_id, { linha: linhaDaNoite });
   if (lido.falha) {
     console.error('quazar de dia: não consegui ler o que a sugestão lê', lido.falha.corpo && lido.falha.corpo.erro);
     return { desfecho: 'tentar' };
@@ -15521,7 +15587,7 @@ async function escreverParaQuemEspera(item) {
   const conversa = conversas[0];
   const { data: contatos } = await supabase.from('contatos').select('*').eq('id', conversa.contato_id).limit(1);
   const contato = (contatos || [])[0] || conversa.contato || {};
-  const lido = await lerParaOCopiloto(supabase, conversa, item.conversa_id);
+  const lido = await lerParaOCopiloto(supabase, conversa, item.conversa_id, { linha: linhaDaNoite });
   if (lido.falha) {
     console.error('quazar responde quem espera: não consegui ler o que a sugestão lê', lido.falha.corpo && lido.falha.corpo.erro);
     return { desfecho: 'tentar' };
