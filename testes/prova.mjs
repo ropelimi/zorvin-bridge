@@ -33161,8 +33161,9 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
 // ============================================================
 {
   console.log("\n169. A captação de alunos (o sistema da UNG)");
-  const subirUng = (alunos) => new Promise((resolve) => {
+  const subirUng = (alunos, cursos = null) => new Promise((resolve) => {
     const pedidos = [];
+    const estado = { cursosFalham: false };
     const srv = http.createServer((req, res) => {
       let corpo = "";
       req.on("data", (p) => { corpo += p; });
@@ -33173,7 +33174,14 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
         if (req.headers.authorization !== "Bearer cbu_de_mentira") { res.writeHead(401); return res.end("{}"); }
         if (req.method === "GET" && u.pathname === "/api/integracao/v1/alunos") {
           res.writeHead(200, { "Content-Type": "application/json" });
-          return res.end(JSON.stringify({ alunos, total: alunos.length, seq: 9, configurado: true }));
+          const sit = u.searchParams.get("situacao") || "pendente";
+          const daLista = alunos.filter((a) => sit === "todas" || ((a.envio && a.envio.situacao) || "pendente") === sit);
+          return res.end(JSON.stringify({ alunos: daLista, total: daLista.length, seq: 9, configurado: true }));
+        }
+        if (req.method === "GET" && u.pathname === "/api/integracao/v1/cursos") {
+          if (!cursos || estado.cursosFalham) { res.writeHead(500); return res.end("{}"); }
+          res.writeHead(200, { "Content-Type": "application/json" });
+          return res.end(JSON.stringify({ cursos, total: cursos.length, regras: { obs: "Valores de dezembro, campanha de 40%." } }));
         }
         const m = /^\/api\/integracao\/v1\/alunos\/([^/]+)\/envio$/.exec(u.pathname);
         if (req.method === "POST" && m) {
@@ -33183,7 +33191,7 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
         res.writeHead(404); res.end("{}");
       });
     });
-    srv.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${srv.address().port}/api/integracao/v1`, pedidos, parar: () => new Promise((r) => srv.close(r)) }));
+    srv.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${srv.address().port}/api/integracao/v1`, pedidos, estado, parar: () => new Promise((r) => srv.close(r)) }));
   });
   const aluno = (id, zap, nome) => ({
     id, nome, primeiroNome: nome.split(" ")[0], zap, cursos: ["Enfermagem"], turno: "noite", nota: 82,
@@ -33324,6 +33332,121 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
       ok("169g o \"Sugerir resposta\" lê os dados do aluno no lugar do caso", r.status === 200 && /DADOS DO ALUNO NO CONCURSO DE BOLSAS DA UNG/.test(texto)
          && /mensalidade com a bolsa/.test(texto), `${r.status} ${texto.slice(0, 200)}`);
     } finally { await t.parar(); await ung.parar(); await claude.parar(); }
+  }
+  // ---- 169h. o catálogo de cursos da UNG vai no caso ----
+  {
+    const CURSOS = [
+      { id: "c1", nome: "Enfermagem", modalidade: "presencial", turno: "noite", resumo: "Enfermagem (presencial, noite): mensalidade cheia R$ 1.000.",
+        diferenciais: { pratica: "laboratórios de simulação" }, observacoes: "turma de fevereiro" },
+      { id: "c2", nome: "Pedagogia", modalidade: "ead", turno: "livre", resumo: "Pedagogia (EAD): mensalidade cheia R$ 300." },
+    ];
+    const ung = await subirUng([], CURSOS);
+    const pedidosClaude = [];
+    const claude = await new Promise((resolve) => {
+      const srv = http.createServer((req, res) => {
+        let b = ""; req.on("data", (p) => { b += p; });
+        req.on("end", () => {
+          pedidosClaude.push(JSON.parse(b || "{}"));
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ id: "msg", type: "message", role: "assistant", model: "x", stop_reason: "end_turn",
+            content: [{ type: "text", text: "<mensagem>Oi!</mensagem>" }], usage: { input_tokens: 10, output_tokens: 5 } }));
+        });
+      });
+      srv.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${srv.address().port}`, parar: () => new Promise((r) => srv.close(r)) }));
+    });
+    const agora = new Date().toISOString();
+    const t = await subirTudo({ ...ENV(ung), CAPTACAO_PRIMEIRA_MS: "3600000", CAPTACAO_CATALOGO_MS: "1500",
+                                ANTHROPIC_API_KEY: "chave", ANTHROPIC_API_URL: claude.url }, {
+      tabelas: {
+        contatos: [{ id: "ct-nv", numero: "5511987650010", nome: "Visitante" }, { id: "ct-al", numero: "5511987650009", nome: "Fulana" }],
+        conversas: [{ id: "cv-nv", contato_id: "ct-nv", advogado_id: TELEFONE.id, ultima_atividade: agora },
+                    { id: "cv-al", contato_id: "ct-al", advogado_id: TELEFONE.id, ultima_atividade: agora }],
+        mensagens: [{ id: "m1", conversa_id: "cv-nv", origem: "contato", tipo: "texto", texto: "Quanto custa pedagogia EAD?", criado_em: agora },
+                    { id: "m2", conversa_id: "cv-al", origem: "contato", tipo: "texto", texto: "E o curso?", criado_em: agora }],
+        zorvin_captacao: [{ aluno_id: "al-9", contato_id: "ct-al", conversa_id: "cv-al", situacao: "respondeu",
+                            dados: aluno("al-9", "5511987650009", "FULANA DE TESTE"), enfileirada_em: agora }],
+      },
+    });
+    const sugerir = (cv) => fetch(`http://127.0.0.1:${t.porta}/copiloto/sugerir`, { method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer jwt-bom" }, body: JSON.stringify({ conversa_id: cv }) });
+    const pedidosCursos = () => ung.pedidos.filter((p) => p.metodo === "GET" && p.caminho.endsWith("/cursos")).length;
+    try {
+      const r1 = await sugerir("cv-nv");
+      const t1 = JSON.stringify(pedidosClaude.at(-1) || {});
+      ok("169h quem não veio do concurso também recebe o catálogo de cursos da UNG no caso", r1.status === 200
+         && /CATÁLOGO DE CURSOS E VALORES DA UNG/.test(t1) && /Pedagogia \(EAD\): mensalidade cheia R\$ 300/.test(t1), `${r1.status} ${t1.slice(0, 300)}`);
+      ok("…com as modalidades, os diferenciais, as observações e as regras", /SEMIPRESENCIAL|EAD:/.test(t1) && /PRESENCIAL \(campus Itaquá\)/.test(t1)
+         && /laboratórios de simulação/.test(t1) && /turma de fevereiro/.test(t1) && /campanha de 40%/.test(t1), t1.slice(0, 400));
+      ok("…e diz que não há dados de bolsa dele", /não veio do Concurso de Bolsas/.test(t1), t1.slice(0, 300));
+      const r2 = await sugerir("cv-al");
+      const t2 = JSON.stringify(pedidosClaude.at(-1) || {});
+      ok("…o aluno do concurso recebe os dados dele e o catálogo", r2.status === 200 && /DADOS DO ALUNO NO CONCURSO DE BOLSAS DA UNG/.test(t2)
+         && /CATÁLOGO DE CURSOS/.test(t2), t2.slice(0, 300));
+      ok("…e o catálogo é perguntado uma vez só enquanto vale", pedidosCursos() === 1, String(pedidosCursos()));
+      ung.estado.cursosFalham = true;
+      await espera(1700);
+      const r3 = await sugerir("cv-nv");
+      const t3 = JSON.stringify(pedidosClaude.at(-1) || {});
+      ok("…vencido, ele é perguntado de novo", pedidosCursos() === 2, String(pedidosCursos()));
+      ok("…e, com o sistema da UNG falhando, fica o último catálogo que deu certo", r3.status === 200 && /Pedagogia \(EAD\)/.test(t3), t3.slice(0, 300));
+    } finally { await t.parar(); await ung.parar(); await claude.parar(); }
+  }
+  // ---- 169j. a Ficha do contato vem do sistema da UNG ----
+  {
+    const al20 = { ...aluno("al-20", "5511987650020", "FULANA DA FICHA"), envio: { situacao: "enviada", enviadaEm: "2026-12-08T13:00:00Z", ung: { codigo: 2, texto: "2 · Recebeu informações e não respondeu" } } };
+    const ung = await subirUng([al20]);
+    const agora = new Date().toISOString();
+    const t = await subirTudo(ENV(ung), { tabelas: {
+      contatos: [{ id: "ct-f1", numero: "551187650020", nome: "Fulana" }, { id: "ct-f2", numero: "5511987650099", nome: "Ciclano" },
+                 { id: "ct-f3", numero: "5511987650077", nome: "Sem cadastro" }],
+      conversas: [{ id: "cv-f1", contato_id: "ct-f1", advogado_id: TELEFONE.id, ultima_atividade: agora },
+                  { id: "cv-f2", contato_id: "ct-f2", advogado_id: TELEFONE.id, ultima_atividade: agora },
+                  { id: "cv-f3", contato_id: "ct-f3", advogado_id: TELEFONE.id, ultima_atividade: agora }],
+      zorvin_captacao: [{ aluno_id: "al-99", contato_id: "ct-f2", conversa_id: "cv-f2", situacao: "enviada",
+                          dados: aluno("al-99", "5511987650099", "CICLANO GUARDADO"), enfileirada_em: agora }],
+    } });
+    const ficha = (id, auth = "Bearer jwt-bom") => fetch(`http://127.0.0.1:${t.porta}/captacao/ficha?conversa_id=${id}`, { headers: auth ? { Authorization: auth } : {} })
+      .then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+    try {
+      const st = await fetch(`http://127.0.0.1:${t.porta}/vantoro/status`).then((r) => r.json());
+      ok("169j o status diz que há sistema de alunos", st.captacao === true, JSON.stringify(st));
+      const semLogin = await ficha("cv-f1", null);
+      ok("…sem login, nada", semLogin.status === 401, String(semLogin.status));
+      const f1 = await ficha("cv-f1");
+      const a1 = f1.json && f1.json.aluno;
+      ok("…acha o aluno pelo telefone, também na forma sem o nono dígito", f1.status === 200 && a1 && a1.id === "al-20" && f1.json.de === "sistema", JSON.stringify(f1));
+      ok("…com o nome, os cursos, a nota, a bolsa, a mensagem e o status da UNG", a1 && a1.nome === "FULANA DA FICHA" && a1.cursos.length && a1.nota === 82
+         && a1.bolsa && a1.mensagem && a1.ung && a1.ung.codigo === 2 && a1.envio.situacao === "enviada", JSON.stringify(a1));
+      const f2 = await ficha("cv-f2");
+      ok("…o que o sistema não tem mais vem do que a captação guardou", f2.status === 200 && f2.json.aluno && f2.json.aluno.nome === "CICLANO GUARDADO" && f2.json.de === "guardado", JSON.stringify(f2));
+      const f3 = await ficha("cv-f3");
+      ok("…e quem não é aluno ganha ficha vazia, e não erro", f3.status === 200 && f3.json.aluno === null, JSON.stringify(f3));
+      const pedidosAntes = ung.pedidos.filter((p) => /situacao=todas/.test(p.busca)).length;
+      await ficha("cv-f1");
+      ok("…a lista do sistema fica guardada uns minutos", ung.pedidos.filter((p) => /situacao=todas/.test(p.busca)).length === pedidosAntes, String(pedidosAntes));
+      const nada = await ficha("cv-nao-existe");
+      ok("…a conversa que não existe é dita", nada.status === 404, String(nada.status));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+  // ---- 169i. quem a UNG já atendeu: só os status 1 e 2 recebem ----
+  {
+    // como o sistema da UNG manda de verdade: o status mora em envio.ung
+    const comUng = (id, zap, cod, sit) => ({ ...aluno(id, zap, "ALUNO " + id), envio: { situacao: sit, ung: { codigo: cod, texto: `${cod} · status` } } });
+    const LISTA = [comUng("u-1", "5511987650021", 1, "pendente"), comUng("u-2", "5511987650022", 2, "ung"),
+                   comUng("u-3", "5511987650023", 3, "ung"), comUng("u-4", "5511987650024", 4, "pendente"),
+                   comUng("u-5", "5511987650025", 5, "ung")];
+    const ung = await subirUng(LISTA);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [] } });
+    try {
+      await ate(() => envios(ung, "u-1").includes("enviada") && envios(ung, "u-2").includes("enviada"));
+      await espera(1200);
+      const ids = (t.sb.dados.fila_envio || []).filter((f) => f.captacao_aluno_id).map((f) => f.captacao_aluno_id).sort();
+      ok("169i a ponte pede também a lista dos que a UNG já atendeu", ung.pedidos.some((p) => p.metodo === "GET" && /situacao=ung/.test(p.busca)),
+         JSON.stringify(ung.pedidos.map((p) => p.busca)));
+      ok("…o status 1 (a UNG não respondeu) e o 2 (recebeu e não respondeu) recebem", ids.includes("u-1") && ids.includes("u-2"), JSON.stringify(ids));
+      ok("…o 3 (sem interesse) e o 5 (não tem prova) não recebem", !ids.includes("u-3") && !ids.includes("u-5"), JSON.stringify(ids));
+      ok("…e o 4 (matriculado) não recebe nem vindo entre os pendentes", !ids.includes("u-4"), JSON.stringify(ids));
+    } finally { await t.parar(); await ung.parar(); }
   }
 }
 

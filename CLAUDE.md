@@ -1747,8 +1747,8 @@ disto roda. As outras variáveis (opcionais): `CAPTACAO_TELEFONE` (sem ela, o
 único telefone ativo; com mais de um ativo e sem ela, nada sai, e o log diz),
 `CAPTACAO_POR_HORA` (30), `CAPTACAO_DE`/`CAPTACAO_ATE` (8 e 20, Brasília, de
 segunda a sábado), `CAPTACAO_DOMINGO`, e, para a bancada, `CAPTACAO_INTERVALO_MS`
-(5 min), `CAPTACAO_PRIMEIRA_MS` (1 min), `CAPTACAO_RESPOSTAS_MS` (30 s) e
-`CAPTACAO_REENVIO_MS` (30 min).
+(5 min), `CAPTACAO_PRIMEIRA_MS` (1 min), `CAPTACAO_RESPOSTAS_MS` (30 s),
+`CAPTACAO_REENVIO_MS` (30 min) e `CAPTACAO_CATALOGO_MS` (15 min). `CAPTACAO_UNG_LIBERADOS` (padrão `1,2`): os status da UNG que ainda recebem a mensagem.
 
 | peça | o quê |
 |---|---|
@@ -1757,7 +1757,10 @@ segunda a sábado), `CAPTACAO_DOMINGO`, e, para a bancada, `CAPTACAO_INTERVALO_M
 | `buscarAlunosDaCaptacao` | de 5 em 5 minutos: confere a fila, conta o que mudou, e, no horário, com a linha de pé (070) e abaixo do teto da hora, pede os pendentes e põe na fila quem ainda não foi |
 | `conferirRespostasDaCaptacao` | de 30 em 30 segundos: a primeira mensagem do aluno depois do envio vira `respondeu` (com o texto, até 500); a frase de quem pede para sair vira `sair`, a conversa é **arquivada** (o Quazar sai dela) e fica uma nota do Quazar |
 | `casoDaCaptacao` | sem Vantoro, os dados do aluno (cursos, turno, nota, a bolsa com os valores, a mensagem que ele recebeu) vão no `<caso>` do Quazar, nos quatro caminhos (sugestão, dia, noite, quem espera) |
+| o catálogo de cursos (09/12) | `GET /cursos` do sistema da UNG (os 49 cursos, presencial, semi e EAD, com valores, duração, diferenciais e o resumo de cada um) vai no `<caso>` de **todo** contato, do Concurso ou não, como "CATÁLOGO DE CURSOS E VALORES DA UNG" (`catalogoDaCaptacao`, `textoDoCatalogo`). Guardado 15 minutos (`CAPTACAO_CATALOGO_MS`); falhando, fica o último que deu certo, e a próxima tentativa espera um minuto. O manual diz que o catálogo vale mais que as tabelas dele |
 
+- **A Ficha do contato (09/12)**: pedido do Rodrigo, *"para UNG, o que seria a "Ficha no Vantoro", crie uma "Ficha do contato" … puxando da integração com o sistema da UNG"*. `GET /captacao/ficha?conversa_id=` (com login) lê a conversa como quem pediu (a regra de acesso vale) e acha o aluno pela captação (`zorvin_captacao.aluno_id`) ou, sem ela, pelo telefone (o DDD e os 8 últimos dígitos, `chaveDoZap`: com ou sem o nono dígito) na lista `situacao=todas` do sistema da UNG, guardada 5 minutos (`FICHA_DA_UNG_MS`). Devolve o nome, o WhatsApp, os cursos, o turno, a nota, a bolsa, a mensagem, a situação do envio e o status da UNG (`fichaDoAluno`). Com o sistema da UNG fora do ar, vale o que a captação guardou (`de: 'guardado'`, com `aviso`); quem não é aluno ganha `aluno: null`, e o grupo também. `/vantoro/status` diz `captacao: true` quando a captação está ligada, e é por ali que o painel mostra a ficha.
+- **Quem a UNG já atendeu não recebe (09/12)**: o aluno traz o status da UNG (`ung.codigo`: 1 · mandou mensagem e a UNG não respondeu; 2 · recebeu informações e não respondeu; 3 · sem interesse; 4 · matriculado; 5 · não tem prova). Pedido do Rodrigo: *"podem ser enviadas para quem a UNG enviou mensagem mas o contato não respondeu"*. Recebem só os sem status e os de `CAPTACAO_UNG_LIBERADOS` (padrão 1 e 2), conferido pela ponte em cada aluno (`ungLibera`), venha ele da lista dos pendentes ou da dos já atendidos (`/alunos?situacao=ung`, pedida quando a lista libera algum código além do 1, porque o sistema da UNG põe o status 2 nela). A lista dos atendidos que falha não segura os pendentes. O sistema da UNG mostra o status 2 como "não enviar" enquanto `L.UNG_LIBERADOS` lá for `[1]`: quem muda é a equipe da UNG.
 - **Uma vez por aluno**: a linha de `zorvin_captacao` é reservada antes da fila
   (`upsert` com `ignoreDuplicates` pela chave do aluno). O que falhou volta a ser
   tentado depois de 30 minutos, até três vezes; a reserva sem fila sai.
@@ -1782,7 +1785,7 @@ Prova: seção 169, com um sistema da UNG de mentira (o token, a lista dos
 pendentes, a fila uma vez só, sem `readchat`, automática, "enviada" com a hora,
 "respondeu" com o texto, "sair" com a conversa arquivada e a nota, a frase comum
 que não é sair, "falhou" com o motivo, o teto por hora, o horário, sem o token,
-e o "Sugerir resposta" lendo os dados do aluno). As sabotagens do `readchat` e
+e o "Sugerir resposta" lendo os dados do aluno; 169i: os status 1 e 2 recebem, o 3, o 4 e o 5 não, nem o 4 vindo entre os pendentes; 169j: a Ficha do contato (pelo telefone sem o nono dígito, pelo que a captação guardou, o contato que não é aluno, sem login, a lista guardada); 169h: o catálogo de cursos no caso de quem é e de quem não é do Concurso, guardado, e o último que deu certo quando o sistema da UNG falha). As sabotagens do `readchat` e
 da marca de automática são pegas.
 
 ## A conta da Nvoip guardada para a equipe (script 082, 03/12)
