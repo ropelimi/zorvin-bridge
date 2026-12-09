@@ -17157,7 +17157,8 @@ const CAPTACAO_TENTATIVAS = 3;
 const CAPTACAO_UNG_LIBERADOS = String(process.env.CAPTACAO_UNG_LIBERADOS || '1,2')
   .split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n));
 function ungLibera(aluno) {
-  const u = aluno && aluno.ung;
+  // O sistema da UNG manda o status em envio.ung (server/integracao.js de lá).
+  const u = aluno && ((aluno.envio && aluno.envio.ung) || aluno.ung);
   if (!u) return true;
   return u.codigo != null && CAPTACAO_UNG_LIBERADOS.includes(Number(u.codigo));
 }
@@ -17280,7 +17281,10 @@ async function buscarAlunosDaCaptacao() {
     let atendidos = [];
     if (CAPTACAO_UNG_LIBERADOS.some((n) => n !== 1)) {
       const ru = await chamarCaptacao('/alunos?situacao=ung');
-      if (ru.status === 200 && ru.corpo && Array.isArray(ru.corpo.alunos)) atendidos = ru.corpo.alunos;
+      if (ru.status === 200 && ru.corpo && Array.isArray(ru.corpo.alunos)) {
+      // daqui só entra quem traz um status liberado: sem status, a lista dos atendidos não é motivo para mandar
+      atendidos = ru.corpo.alunos.filter((a) => a && ((a.envio && a.envio.ung) || a.ung));
+    }
       else console.log(`Captação: o sistema da UNG não respondeu a lista dos já atendidos (${ru.status || ru.erro}); sigo só com os pendentes.`);
     }
     const alunos = [...r.corpo.alunos, ...atendidos]

@@ -33393,7 +33393,8 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   }
   // ---- 169i. quem a UNG já atendeu: só os status 1 e 2 recebem ----
   {
-    const comUng = (id, zap, cod, sit) => ({ ...aluno(id, zap, "ALUNO " + id), ung: { codigo: cod, texto: `${cod} · status` }, envio: { situacao: sit } });
+    // como o sistema da UNG manda de verdade: o status mora em envio.ung
+    const comUng = (id, zap, cod, sit) => ({ ...aluno(id, zap, "ALUNO " + id), envio: { situacao: sit, ung: { codigo: cod, texto: `${cod} · status` } } });
     const LISTA = [comUng("u-1", "5511987650021", 1, "pendente"), comUng("u-2", "5511987650022", 2, "ung"),
                    comUng("u-3", "5511987650023", 3, "ung"), comUng("u-4", "5511987650024", 4, "pendente"),
                    comUng("u-5", "5511987650025", 5, "ung")];
