@@ -170,6 +170,11 @@ Variáveis de ambiente (no Render):
   Vantoro (`QUAZAR_DOCUMENTOS_POR_DIA`, na Fly, padrão 20).
   `QUAZAR_DOCUMENTO_ORIGEM_DE_TESTE` é só da bancada. Ver "O Quazar lê o
   documento do andamento pelo LegalMail (26/11)".
+- `QUAZAR_COMPARAR` — `desligado` para a comparação dos modelos. **Opcional:
+  sem ela, cada resposta do Quazar a quem espera é pedida também ao modelo de
+  comparação**, só para guardar (nada vai ao cliente).
+  `QUAZAR_MODELO_COMPARACAO` (padrão o Haiku 5.5) é o modelo comparado. Ver "A
+  comparação dos modelos (script 089, 09/12)".
 
 ## Quanto o Vantoro demora — `/vantoro/tempos?token=…`
 
@@ -1787,6 +1792,41 @@ pendentes, a fila uma vez só, sem `readchat`, automática, "enviada" com a hora
 que não é sair, "falhou" com o motivo, o teto por hora, o horário, sem o token,
 e o "Sugerir resposta" lendo os dados do aluno; 169i: os status 1 e 2 recebem, o 3, o 4 e o 5 não, nem o 4 vindo entre os pendentes; 169j: a Ficha do contato (pelo telefone sem o nono dígito, pelo que a captação guardou, o contato que não é aluno, sem login, a lista guardada); 169h: o catálogo de cursos no caso de quem é e de quem não é do Concurso, guardado, e o último que deu certo quando o sistema da UNG falha). As sabotagens do `readchat` e
 da marca de automática são pegas.
+
+## A comparação dos modelos (script 089, 09/12)
+
+Pedido do Rodrigo: *"Pode montar a comparação dos modelos."* Antes de decidir
+se o Quazar que responde quem espera (069) pode ir para o Haiku (um vigésimo do
+preço do Sonnet), as duas respostas são guardadas lado a lado, para quem
+administra escolher a melhor sem saber qual é qual.
+
+- **Quando o Quazar responde quem espera**, depois de a resposta do Sonnet
+  (`COPILOTO_MODELO`) estar pronta, a ponte faz o MESMO pedido (o mesmo
+  sistema, o mesmo pedido, os mesmos arquivos) ao `QUAZAR_MODELO_COMPARACAO`
+  (`compararOsModelos`), por fora, sem esperar. **Só a do Sonnet vai ao
+  cliente**: a outra fica em `zorvin_quazar_comparacao`, com as duas, o custo de
+  cada uma e a ordem sorteada (`ab` ou `ba`), para a tela mostrar sem dizer qual
+  é qual;
+- **a pesquisa e as ferramentas não vão** no pedido comparado; a rota no gasto
+  é `responde-comparacao`;
+- **a falha do modelo comparado nunca segura a resposta**: a linha guarda o
+  porquê (`motivo_b`). Sem o 089, uma linha no log diz qual script falta, e a
+  comparação para até reiniciar. **No log, só números**;
+- **com os dois modelos iguais, ou `QUAZAR_COMPARAR=desligado`, nada é
+  comparado**. `/copiloto/estado` diz `comparar`;
+- **o custo**: cada resposta comparada soma o preço do Haiku (uns 5% da do
+  Sonnet).
+
+`sql/automaticos/089-a-comparacao-dos-modelos.sql`: só quem administra lê e
+muda (só a `escolha` e o `comentario`, e o gatilho escreve quem escolheu e
+quando); ninguém do painel cria nem apaga; quem não entrou não alcança. A tela
+é do painel (Comparação dos modelos, no ⋮, para quem administra).
+
+**A decisão é do Rodrigo, por volta de 16/12**, com o placar da tela.
+
+Prova: seção 171 (só a do Sonnet na fila, o mesmo pedido aos dois, a linha com
+os custos e sem texto no log; o modelo comparado que falha; desligada; e sem o
+089).
 
 ## A conta da Nvoip guardada para a equipe (script 082, 03/12)
 
