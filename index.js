@@ -11446,6 +11446,7 @@ app.get('/copiloto/estado', (req, res) => {
              // O QUAZAR RESPONDE QUEM ESPERA (069): `responde` diz se ESTA ponte
              // responde, de dia, o cliente que a faxina leu como pendente.
              responde: !QUAZAR_RESPONDE_DESLIGADO,
+             comparar: !QUAZAR_COMPARAR_DESLIGADO && String(COPILOTO_MODELO) !== String(QUAZAR_MODELO_COMPARACAO),
              // A PESQUISA NA INTERNET DO "SUGERIR RESPOSTA" (19/11): falso com
              // COPILOTO_PESQUISA=desligada.
              pesquisa: !COPILOTO_PESQUISA_DESLIGADA,
@@ -12609,6 +12610,62 @@ function respostaDaNoiteDoJson(corpo) {
     resumo: cortarTexto(semDadosPessoais(semAEtiqueta(str(d && d.resumo)).replace(/\s+/g, ' ')), 1000),
     motivo: cortarTexto(semAEtiqueta(str(d && d.motivo)).replace(/\s+/g, ' '), 500),
   };
+}
+
+// ============================================================
+//  A COMPARAÇÃO DOS MODELOS (089, 09/12)
+//
+//  Pedido do Rodrigo: "Pode montar a comparação dos modelos." A cada
+//  resposta do Quazar a quem espera (Sonnet), a ponte faz o MESMO pedido ao
+//  Haiku, por fora e sem esperar, e guarda as duas em
+//  `zorvin_quazar_comparacao`, em ordem sorteada. A do Haiku NUNCA vai ao
+//  cliente. Quem administra escolhe a melhor sem saber qual é qual, na tela
+//  "Comparação dos modelos" do painel. Sem a ferramenta do documento: abrir
+//  o LegalMail duas vezes custaria duas vezes. Sem o 089, uma linha no log e
+//  a comparação para até reiniciar. QUAZAR_COMPARAR=desligado desliga.
+// ============================================================
+const QUAZAR_COMPARAR_DESLIGADO = /^(desligad[oa]|nao|não|off|false|0)$/i.test(String(process.env.QUAZAR_COMPARAR || '').trim());
+const QUAZAR_MODELO_COMPARACAO = String(process.env.QUAZAR_MODELO_COMPARACAO || '').trim() || 'claude-haiku-5-5';
+let comparacaoSemTabela = false;
+
+function compararOsModelos({ conversaId, rota, sistema, pedido, opcoes, resposta, uso }) {
+  if (QUAZAR_COMPARAR_DESLIGADO || comparacaoSemTabela || !conversaId) return;
+  if (String(COPILOTO_MODELO) === String(QUAZAR_MODELO_COMPARACAO)) return;
+  (async () => {
+    const r = await pedirAoClaude(sistema, pedido, opcoes, { rota: `${rota}-comparacao`, modelo: QUAZAR_MODELO_COMPARACAO, prazoMs: 90000 });
+    let outra = { responder: false, mensagem: '', resolveu: false, motivo: '' };
+    if (!r.ok) {
+      outra.motivo = `O ${QUAZAR_MODELO_COMPARACAO.includes('haiku') ? 'Haiku' : 'outro modelo'} não respondeu (código ${r.status || 'sem resposta'}).`;
+    } else if (r.corpo && r.corpo.stop_reason === 'refusal') {
+      outra.motivo = 'Preferiu não responder esta conversa.';
+    } else {
+      try { outra = respostaParaQuemEsperaDoJson(r.corpo); } catch (e) {
+        outra.motivo = 'A resposta não veio no formato combinado.';
+      }
+    }
+    const custo = (modelo, u) => custoDoUso(modelo, medidoresDoUso(u));
+    const linha = {
+      conversa_id: conversaId, rota,
+      modelo_a: COPILOTO_MODELO, texto_a: resposta.responder ? String(resposta.mensagem || '').slice(0, 4000) : '',
+      responder_a: Boolean(resposta.responder), resolveu_a: Boolean(resposta.resolveu),
+      motivo_a: resposta.responder ? null : String(resposta.motivo || '').slice(0, 500) || null,
+      custo_a: custo(COPILOTO_MODELO, uso),
+      modelo_b: QUAZAR_MODELO_COMPARACAO, texto_b: outra.responder ? String(outra.mensagem || '').slice(0, 4000) : '',
+      responder_b: Boolean(outra.responder), resolveu_b: Boolean(outra.resolveu),
+      motivo_b: outra.responder ? null : String(outra.motivo || '').slice(0, 500) || null,
+      custo_b: custo(QUAZAR_MODELO_COMPARACAO, (r.corpo && r.corpo.usage) || {}),
+      ordem: Math.random() < 0.5 ? 'ab' : 'ba',
+    };
+    const { error } = await supabase.from('zorvin_quazar_comparacao').insert(linha);
+    if (!error) return;
+    if (semATabela(error)) {
+      comparacaoSemTabela = true;
+      console.warn('quazar: a tabela "zorvin_quazar_comparacao" não existe — a comparação dos modelos está parada. '
+        + 'Rode sql/automaticos/089-a-comparacao-dos-modelos.sql.');
+      return;
+    }
+    console.error('quazar: não consegui guardar a comparação dos modelos', error.code || '', error.message || '');
+  })().catch((e) => console.error('quazar: a comparação dos modelos tropeçou', (e && e.name) || 'erro'));
 }
 
 /** Escreve a resposta de UMA conversa. Devolve o desfecho: 'pronta',
@@ -15641,12 +15698,14 @@ async function escreverParaQuemEspera(item) {
   // andamento com documento no LegalMail.
   const documento = ferramentaDoDocumento(caso, 'quazar responde quem espera');
   const comFerramenta = comAFerramentaDoDocumento(opcoes, documento);
-  let r = await pedirAoClaude(sistema, pedidoComArquivos(montar(), arquivos.abertos), comFerramenta,
+  let pedidoUsado = pedidoComArquivos(montar(), arquivos.abertos);
+  let r = await pedirAoClaude(sistema, pedidoUsado, comFerramenta,
     { rota: 'responde', prazoMs: arquivos.abertos.length || documento ? 90000 : 45000, ferramentas: documento && documento.executores });
   if (r.status === 400 && arquivos.abertos.length) {
     console.warn('quazar responde quem espera: a Anthropic recusou os arquivos (400) — respondo sem eles.');
     esquecerArquivos(arquivos);
-    r = await pedirAoClaude(sistema, montar(), comFerramenta,
+    pedidoUsado = montar();
+    r = await pedirAoClaude(sistema, pedidoUsado, comFerramenta,
       { rota: 'responde', prazoMs: documento ? 90000 : 45000, ferramentas: documento && documento.executores });
   }
   const uso = (r.corpo && r.corpo.usage) || {};
@@ -15664,6 +15723,9 @@ async function escreverParaQuemEspera(item) {
     console.error('quazar responde quem espera: a resposta da IA não veio no formato combinado', (e && e.name) || 'erro');
     return { desfecho: 'tentar', uso };
   }
+  // A COMPARAÇÃO DOS MODELOS (089, 09/12): o mesmo pedido ao Haiku, por
+  // fora, sem esperar. A resposta dele só é guardada, e nunca sai.
+  compararOsModelos({ conversaId: item.conversa_id, rota: 'responde', sistema, pedido: pedidoUsado, opcoes, resposta, uso });
   if (!resposta.responder) return { desfecho: 'calada', motivo: resposta.motivo || 'A mensagem não pedia resposta.', contexto, uso };
   // A IDENTIFICAÇÃO QUE DEIXOU ALGO PARA A EQUIPE (ou que pediu dado ao
   // cliente) não resolve: a segunda guarda, que não depende de a IA obedecer.

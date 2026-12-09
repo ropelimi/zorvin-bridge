@@ -145,6 +145,10 @@ async function subirTudo(env = {}, { tabelas = {}, vantoro = null, quebrar, semC
            // encurta.
            QUAZAR_RESPONDE_PRIMEIRA_MS: "3600000",
            QUAZAR_RESPONDE_INTERVALO_MS: "3600000",
+           // A COMPARAÇÃO DOS MODELOS (089): um segundo pedido à IA a cada
+           // resposta de quem espera, e as seções contam os pedidos. A seção
+           // 171 liga.
+           QUAZAR_COMPARAR: "desligado",
            // A IDENTIFICAÇÃO PELO CPF EM SEGUNDO PLANO (26/11): a rodada lê as
            // mensagens de cliente e pergunta ao Vantoro. A seção 154 encurta.
            IDENTIFICAR_PRIMEIRA_MS: "3600000",
@@ -33587,6 +33591,113 @@ console.log("\n170. O Quazar lê o histórico do cliente em todos os telefones �
       } finally { await t.parar(); }
     }
   } finally { await new Promise((r) => srv.close(r)); }
+}
+
+console.log("\n171. A comparação dos modelos (089)");
+{
+  async function subirClaude(porModelo) {
+    const pedidos = [];
+    const srv = http.createServer(async (req, res) => {
+      let corpo = "";
+      for await (const p of req) corpo += p;
+      let json = null;
+      try { json = JSON.parse(corpo); } catch (_) { /* fica nulo */ }
+      pedidos.push(json);
+      const r = porModelo(json && json.model);
+      if (r.status) { res.writeHead(r.status, { "Content-Type": "application/json" }); res.end(JSON.stringify(r.corpo || {})); return; }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: "msg", type: "message", role: "assistant", model: json && json.model,
+        content: [{ type: "text", text: JSON.stringify(r) }], stop_reason: "end_turn", usage: { input_tokens: 1000, output_tokens: 100 } }));
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${srv.address().port}`, pedidos, parar: () => new Promise((r) => srv.close(r)) };
+  }
+  const SONNET = { responder: true, resolveu: false, mensagem: "RESPOSTA-DO-SONNET peço desculpas pela demora.", resumo: "r", motivo: "" };
+  const HAIKU = { responder: true, resolveu: true, mensagem: "RESPOSTA-DO-HAIKU peço desculpas.", resumo: "r", motivo: "" };
+  const AGORA = Date.now();
+  const haDias = (d) => new Date(AGORA - d * 86400e3).toISOString();
+  const tabelas = () => ({
+    contatos: [{ id: "k1", numero: "5571900000001", nome: "Deus", vantoro_nome: "ANDREIA CRISTINA MARTINS" }],
+    conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", situacao: "aberto", esperando_desde: haDias(5) }],
+    mensagens: [
+      { id: "m1", conversa_id: "c1", origem: "advogado", tipo: "texto", texto: "Vou verificar.", criado_em: haDias(7) },
+      { id: "m3", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Como tiro a segunda via?", criado_em: haDias(5) }],
+    zorvin_copiloto: [{ id: true, instrucoes: "MANUAL" }],
+    zorvin_quazar_faxina: [{ id: "f1", conversa_id: "c1", advogado_id: TELEFONE.id, cliente_ate_id: "m3", esperando_desde: haDias(5),
+                             status: "pendente", resposta: null }],
+    fila_envio: [],
+    zorvin_quazar_comparacao: [],
+  });
+  const ITEM = { id: "f1", conversa_id: "c1", advogado_id: TELEFONE.id, cliente_ate_id: "m3", cliente_ate: haDias(5),
+                 esperando_desde: haDias(5), dias: 5, nome: "Andreia", departamento: "Sucesso do Cliente", pede_atencao: false };
+  const rpcs = {
+    zorvin_quazar_responde_pendentes: (json, dados) =>
+      ({ corpo: (dados.zorvin_quazar_faxina || []).some((f) => f.id === "f1" && f.resposta == null) ? [ITEM] : [] }),
+    zorvin_quazar_responde_confirmar: () => ({ corpo: { finalizadas: 0, abertas: 0, nao_saiu: 0, linha_caida: 0 } }),
+  };
+  const env = (claude, extra = {}) => ({ ANTHROPIC_API_KEY: "sk-ant-de-mentira", ANTHROPIC_API_URL: claude.url, COPILOTO_MODELO: "claude-sonnet-5-5",
+    QUAZAR_RESPONDE_PRIMEIRA_MS: "200", QUAZAR_RESPONDE_INTERVALO_MS: "400", QUAZAR_COMPARAR: "", ...extra });
+  const esperaAte = async (f, ms = 8000) => { const fim = Date.now() + ms; while (!f() && Date.now() < fim) await espera(60); return f(); };
+  const comparacoes = (t) => t.sb.dados.zorvin_quazar_comparacao || [];
+
+  // ---- 171a. a resposta do Sonnet vai ao cliente; a do Haiku só é guardada ----
+  {
+    const claude = await subirClaude((m) => (/haiku/.test(m || "") ? HAIKU : SONNET));
+    const t = await subirTudo(env(claude), { tabelas: tabelas(), rpcs });
+    await esperaAte(() => comparacoes(t).length === 1);
+    const fila = t.sb.dados.fila_envio || [];
+    ok("171a só a resposta do Sonnet vai para a fila", fila.length === 1 && /RESPOSTA-DO-SONNET/.test(fila[0].texto || "")
+       && !fila.some((f) => /HAIKU/.test(f.texto || "")), JSON.stringify(fila.map((f) => f.texto)));
+    const modelos = claude.pedidos.map((p) => p && p.model);
+    ok("os dois modelos recebem o mesmo pedido", modelos.includes("claude-sonnet-5-5") && modelos.includes("claude-haiku-5-5")
+       && claude.pedidos.length === 2
+       && JSON.stringify(claude.pedidos[0].messages) === JSON.stringify(claude.pedidos[1].messages)
+       && JSON.stringify((claude.pedidos[0].system || []).map((x) => x.text)) === JSON.stringify((claude.pedidos[1].system || []).map((x) => x.text)),
+       JSON.stringify(modelos));
+    const c = comparacoes(t)[0] || {};
+    ok("a comparação guarda as duas respostas, com o modelo de cada uma", c.conversa_id === "c1" && c.rota === "responde"
+       && c.modelo_a === "claude-sonnet-5-5" && /RESPOSTA-DO-SONNET/.test(c.texto_a || "")
+       && c.modelo_b === "claude-haiku-5-5" && /RESPOSTA-DO-HAIKU/.test(c.texto_b || "")
+       && c.resolveu_a === false && c.resolveu_b === true && ["ab", "ba"].includes(c.ordem), JSON.stringify(c));
+    ok("e o custo de cada uma, pela tabela de preços", Math.abs(Number(c.custo_a) - 0.003) < 1e-9 && Math.abs(Number(c.custo_b) - 0.00015) < 1e-9,
+       `${c.custo_a} / ${c.custo_b}`);
+    const log = t.registro.join("");
+    ok("e o log não leva o texto", !/RESPOSTA-DO-HAIKU|RESPOSTA-DO-SONNET/.test(log));
+    await t.parar(); await claude.parar();
+  }
+
+  // ---- 171b. o Haiku que falha não segura a resposta ----
+  {
+    const claude = await subirClaude((m) => (/haiku/.test(m || "") ? { status: 500, corpo: { type: "error" } } : SONNET));
+    const t = await subirTudo(env(claude), { tabelas: tabelas(), rpcs });
+    await esperaAte(() => comparacoes(t).length === 1, 12000);
+    const fila = t.sb.dados.fila_envio || [];
+    const c = comparacoes(t)[0] || {};
+    ok("171b o Haiku que falha não segura a resposta do Sonnet", fila.length === 1 && /RESPOSTA-DO-SONNET/.test(fila[0].texto || ""));
+    ok("e a comparação diz que ele não respondeu", c.responder_b === false && /não respondeu/.test(c.motivo_b || ""), JSON.stringify(c));
+    await t.parar(); await claude.parar();
+  }
+
+  // ---- 171c. desligada, e sem a tabela ----
+  {
+    const claude = await subirClaude((m) => (/haiku/.test(m || "") ? HAIKU : SONNET));
+    const t = await subirTudo(env(claude, { QUAZAR_COMPARAR: "desligado" }), { tabelas: tabelas(), rpcs });
+    await esperaAte(() => (t.sb.dados.fila_envio || []).length === 1);
+    await espera(800);
+    ok("171c desligada, nenhum pedido ao Haiku", claude.pedidos.length === 1 && !comparacoes(t).length, `${claude.pedidos.length} pedidos`);
+    const r = await fetch(`http://127.0.0.1:${t.porta}/copiloto/estado`).then((x) => x.json()).catch(() => ({}));
+    ok("e o estado diz que a comparação está desligada", r.comparar === false, JSON.stringify(r));
+    await t.parar(); await claude.parar();
+  }
+  {
+    const claude = await subirClaude((m) => (/haiku/.test(m || "") ? HAIKU : SONNET));
+    const tb = tabelas(); delete tb.zorvin_quazar_comparacao;
+    const t = await subirTudo(env(claude), { tabelas: tb, rpcs, semTabelas: ["zorvin_quazar_comparacao"] });
+    await esperaAte(() => /zorvin_quazar_comparacao" não existe/.test(t.registro.join("")));
+    ok("171d sem a tabela, a resposta sai e o log diz qual script falta", (t.sb.dados.fila_envio || []).length === 1
+       && /089-a-comparacao-dos-modelos\.sql/.test(t.registro.join("")), t.registro.join("").slice(-300));
+    await t.parar(); await claude.parar();
+  }
 }
 
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
