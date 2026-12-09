@@ -17466,13 +17466,74 @@ function textoDoAluno(a) {
   return linhas.join('\n');
 }
 
+// O CATÁLOGO DE CURSOS DA UNG (09/12). Pedido do Rodrigo, com a resposta da
+// UNG: os valores dos 49 cursos semipresenciais e EAD (e dos presenciais) estão
+// no sistema da UNG, e o Quazar consulta pela rota de cursos
+// (`GET /cursos`, a mesma lista que a equipe vê na aba Cursos de lá, só os em
+// oferta). A ponte pergunta no máximo de 15 em 15 minutos, guarda a última
+// resposta boa e, falhando, continua com ela: um soluço do sistema da UNG não
+// tira os valores do Quazar. Vai no caso de toda conversa (aluno do concurso
+// ou não), depois dos dados do aluno.
+const CAPTACAO_CATALOGO_MS = Number(process.env.CAPTACAO_CATALOGO_MS) || 15 * 60 * 1000;
+let catalogoDaCaptacaoGuardado = null; // { texto, quando }
+let catalogoDaCaptacaoTentado = 0;
+let catalogoDaCaptacaoEmVoo = null;
+
+function textoDoCatalogo(corpo) {
+  const cursos = corpo && Array.isArray(corpo.cursos) ? corpo.cursos : [];
+  if (!cursos.length) return '';
+  const lin = (x, n = 300) => umaLinhaSemEtiqueta(String(x == null ? '' : x), n);
+  const nomes = { presencial: 'PRESENCIAL (campus Itaquá)', semi: 'SEMIPRESENCIAL', ead: 'EAD' };
+  const linhas = ['CATÁLOGO DE CURSOS E VALORES DA UNG (vem do sistema da UNG agora; vale mais que qualquer tabela antiga do manual):'];
+  const obs = corpo.regras && corpo.regras.obs;
+  if (obs) linhas.push(lin(obs, 600));
+  for (const mod of ['presencial', 'semi', 'ead']) {
+    const doGrupo = cursos.filter((c) => c && c.modalidade === mod);
+    if (!doGrupo.length) continue;
+    linhas.push('', `${nomes[mod]}:`);
+    for (const c of doGrupo) {
+      let l = `- ${lin(c.resumo || c.nome, 500)}`;
+      const d = c.diferenciais || {};
+      const difs = [d.pratica && `prática: ${lin(d.pratica, 200)}`, d.material && `material: ${lin(d.material, 200)}`,
+        d.estagio && `estágio: ${lin(d.estagio, 200)}`, d.destaque && `destaque: ${lin(d.destaque, 200)}`].filter(Boolean);
+      if (difs.length) l += ` Diferenciais: ${difs.join('; ')}.`;
+      if (c.observacoes) l += ` Obs.: ${lin(c.observacoes, 300)}`;
+      linhas.push(l);
+    }
+  }
+  return cortarTexto(linhas.join('\n'), 30000);
+}
+
+async function catalogoDaCaptacao() {
+  if (!CAPTACAO_LIGADA) return '';
+  const agora = Date.now();
+  if (catalogoDaCaptacaoGuardado && agora - catalogoDaCaptacaoGuardado.quando < CAPTACAO_CATALOGO_MS) return catalogoDaCaptacaoGuardado.texto;
+  if (agora - catalogoDaCaptacaoTentado < 60 * 1000) return catalogoDaCaptacaoGuardado ? catalogoDaCaptacaoGuardado.texto : '';
+  if (!catalogoDaCaptacaoEmVoo) {
+    catalogoDaCaptacaoEmVoo = (async () => {
+      const r = await chamarCaptacao('/cursos');
+      const texto = r.status === 200 ? textoDoCatalogo(r.corpo) : '';
+      if (texto) catalogoDaCaptacaoGuardado = { texto, quando: Date.now() };
+      else { catalogoDaCaptacaoTentado = Date.now(); console.error(`Captação: não consegui ler o catálogo de cursos da UNG (${r.status || r.erro || 'sem resposta'}) — sigo com o último que li.`); }
+    })().finally(() => { catalogoDaCaptacaoEmVoo = null; });
+  }
+  await catalogoDaCaptacaoEmVoo.catch(() => {});
+  return catalogoDaCaptacaoGuardado ? catalogoDaCaptacaoGuardado.texto : '';
+}
+
 async function casoDaCaptacao(contato) {
-  if (!CAPTACAO_LIGADA || captacaoSemTabela || !contato || !contato.id) return null;
-  const { data, error } = await supabase.from('zorvin_captacao')
-    .select('dados, situacao').eq('contato_id', contato.id).order('enfileirada_em', { ascending: false }).limit(1);
-  if (error || !data || !data.length) return null;
-  return { lido: true, fonte: 'captacao', texto: textoDoAluno(data[0].dados || {}),
-           contagem: 'os dados da bolsa do aluno (sistema da UNG)', andamentosComDocumento: [], subsidios: 0 };
+  if (!CAPTACAO_LIGADA || !contato || !contato.id) return null;
+  const [aluno, catalogo] = await Promise.all([
+    captacaoSemTabela ? null : supabase.from('zorvin_captacao')
+      .select('dados, situacao').eq('contato_id', contato.id).order('enfileirada_em', { ascending: false }).limit(1)
+      .then(({ data, error }) => (error || !data || !data.length ? null : data[0]), () => null),
+    catalogoDaCaptacao().catch(() => ''),
+  ]);
+  if (!aluno && !catalogo) return null;
+  const partes = [aluno ? textoDoAluno(aluno.dados || {}) : 'Este contato não veio do Concurso de Bolsas: não há dados de bolsa dele no sistema da UNG.'];
+  if (catalogo) partes.push('', catalogo);
+  const contagem = [aluno && 'os dados da bolsa do aluno (sistema da UNG)', catalogo && 'o catálogo de cursos da UNG'].filter(Boolean).join(' e ');
+  return { lido: true, fonte: 'captacao', texto: partes.join('\n'), contagem, andamentosComDocumento: [], subsidios: 0 };
 }
 
 setInterval(() => { buscarAlunosDaCaptacao().catch(() => {}); }, CAPTACAO_INTERVALO_MS).unref();

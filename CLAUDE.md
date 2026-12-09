@@ -1747,8 +1747,8 @@ disto roda. As outras variáveis (opcionais): `CAPTACAO_TELEFONE` (sem ela, o
 único telefone ativo; com mais de um ativo e sem ela, nada sai, e o log diz),
 `CAPTACAO_POR_HORA` (30), `CAPTACAO_DE`/`CAPTACAO_ATE` (8 e 20, Brasília, de
 segunda a sábado), `CAPTACAO_DOMINGO`, e, para a bancada, `CAPTACAO_INTERVALO_MS`
-(5 min), `CAPTACAO_PRIMEIRA_MS` (1 min), `CAPTACAO_RESPOSTAS_MS` (30 s) e
-`CAPTACAO_REENVIO_MS` (30 min).
+(5 min), `CAPTACAO_PRIMEIRA_MS` (1 min), `CAPTACAO_RESPOSTAS_MS` (30 s),
+`CAPTACAO_REENVIO_MS` (30 min) e `CAPTACAO_CATALOGO_MS` (15 min).
 
 | peça | o quê |
 |---|---|
@@ -1757,6 +1757,7 @@ segunda a sábado), `CAPTACAO_DOMINGO`, e, para a bancada, `CAPTACAO_INTERVALO_M
 | `buscarAlunosDaCaptacao` | de 5 em 5 minutos: confere a fila, conta o que mudou, e, no horário, com a linha de pé (070) e abaixo do teto da hora, pede os pendentes e põe na fila quem ainda não foi |
 | `conferirRespostasDaCaptacao` | de 30 em 30 segundos: a primeira mensagem do aluno depois do envio vira `respondeu` (com o texto, até 500); a frase de quem pede para sair vira `sair`, a conversa é **arquivada** (o Quazar sai dela) e fica uma nota do Quazar |
 | `casoDaCaptacao` | sem Vantoro, os dados do aluno (cursos, turno, nota, a bolsa com os valores, a mensagem que ele recebeu) vão no `<caso>` do Quazar, nos quatro caminhos (sugestão, dia, noite, quem espera) |
+| o catálogo de cursos (09/12) | `GET /cursos` do sistema da UNG (os 49 cursos, presencial, semi e EAD, com valores, duração, diferenciais e o resumo de cada um) vai no `<caso>` de **todo** contato, do Concurso ou não, como "CATÁLOGO DE CURSOS E VALORES DA UNG" (`catalogoDaCaptacao`, `textoDoCatalogo`). Guardado 15 minutos (`CAPTACAO_CATALOGO_MS`); falhando, fica o último que deu certo, e a próxima tentativa espera um minuto. O manual diz que o catálogo vale mais que as tabelas dele |
 
 - **Uma vez por aluno**: a linha de `zorvin_captacao` é reservada antes da fila
   (`upsert` com `ignoreDuplicates` pela chave do aluno). O que falhou volta a ser
@@ -1782,7 +1783,7 @@ Prova: seção 169, com um sistema da UNG de mentira (o token, a lista dos
 pendentes, a fila uma vez só, sem `readchat`, automática, "enviada" com a hora,
 "respondeu" com o texto, "sair" com a conversa arquivada e a nota, a frase comum
 que não é sair, "falhou" com o motivo, o teto por hora, o horário, sem o token,
-e o "Sugerir resposta" lendo os dados do aluno). As sabotagens do `readchat` e
+e o "Sugerir resposta" lendo os dados do aluno; 169h: o catálogo de cursos no caso de quem é e de quem não é do Concurso, guardado, e o último que deu certo quando o sistema da UNG falha). As sabotagens do `readchat` e
 da marca de automática são pegas.
 
 ## A conta da Nvoip guardada para a equipe (script 082, 03/12)
