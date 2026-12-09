@@ -17388,12 +17388,92 @@ async function telefoneDaCaptacao() {
 }
 
 async function linhaDaCaptacaoCaida(advId) {
-  const { data, error } = await supabase.rpc('zorvin_linha_caida_desde', { p_telefone: advId });
+  // O argumento é p_advogado (070). Até 09/12 ia como p_telefone: a função não
+  // era achada, o erro virava "de pé", e o envio seguiu com o número bloqueado.
+  const { data, error } = await supabase.rpc('zorvin_linha_caida_desde', { p_advogado: advId });
   if (error) return false;   // sem o 070, ou um tropeço: a fila diz se não saiu
   // A função devolve a hora em que a linha caiu, ou nulo.
   return typeof data === 'string' && !Number.isNaN(Date.parse(data));
 }
 let linhaCaidaAvisada = false;
+
+// ============================================================
+//  O RITMO DA CAPTAÇÃO (090, 09/12). Depois do bloqueio de 24 horas do número
+//  da UNG (09/12), o envio do Concurso:
+//    - lê o ritmo do banco (zorvin_captacao_ritmo), a cada rodada: pausa, os
+//      tetos por hora e por dia, e o aquecimento (20/dia do 1º ao 3º dia, 40
+//      do 4º ao 7º, 60 do 8º ao 14º, depois o teto do dia);
+//    - manda UMA mensagem por vez, com um espaço sorteado entre uma e outra
+//      (a hora dividida pelo teto, de 60% a 140%), e não as da hora juntas;
+//    - não tenta de novo quem não tem WhatsApp;
+//    - devolve à fila, sem contar tentativa, quem falhou porque o telefone
+//      estava desconectado: ele recebe quando a linha voltar.
+// ============================================================
+const CAPTACAO_POR_DIA = Number(process.env.CAPTACAO_POR_DIA) || 0;   // 0 = sem teto
+const CAPTACAO_ESPACO_MS = process.env.CAPTACAO_ESPACO_MS !== undefined && process.env.CAPTACAO_ESPACO_MS !== ''
+  ? Number(process.env.CAPTACAO_ESPACO_MS) : null;   // nulo = a hora dividida pelo teto
+const ERRO_DA_LINHA = /desconect|disconnected|not connected|reconectar|not reconnectable/i;
+const ERRO_SEM_WHATSAPP = /not on whatsapp|não está no whatsapp|nao esta no whatsapp|não tem whatsapp/i;
+
+/** O teto de um dia de aquecimento (o 1º dia é o dia 1). */
+function tetoDoAquecimento(dia) {
+  if (dia <= 3) return 20;
+  if (dia <= 7) return 40;
+  if (dia <= 14) return 60;
+  return null;
+}
+
+/** O dia de hoje em Brasília, AAAA-MM-DD. */
+function hojeEmBrasilia(agora = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(agora);
+}
+
+let ritmoSemTabelaAvisado = false;
+/** O ritmo de agora: { ligada, porHora, porDia }. A leitura que falha vale o padrão. */
+async function ritmoDaCaptacao() {
+  const padrao = { ligada: true, porHora: CAPTACAO_POR_HORA, porDia: CAPTACAO_POR_DIA || null, aquecendo: null };
+  const { data, error } = await supabase.from('zorvin_captacao_ritmo').select('*').limit(1);
+  if (error) {
+    if (semATabela(error)) {
+      if (!ritmoSemTabelaAvisado) console.log('Captação: falta a atualização do banco (script 090); vale o ritmo das variáveis.');
+      ritmoSemTabelaAvisado = true;
+    } else console.error('Captação: não consegui ler o ritmo', error.code || error.message);
+    return padrao;
+  }
+  const r = (data || [])[0];
+  if (!r) return padrao;
+  const porHora = Number.isFinite(r.por_hora) && r.por_hora !== null ? r.por_hora : CAPTACAO_POR_HORA;
+  let porDia = Number.isFinite(r.por_dia) && r.por_dia !== null ? r.por_dia : (CAPTACAO_POR_DIA || null);
+  let aquecendo = null;
+  if (r.aquecer_desde) {
+    const dia = Math.floor((Date.parse(hojeEmBrasilia()) - Date.parse(String(r.aquecer_desde).slice(0, 10))) / 86400000) + 1;
+    if (dia < 1) return { ...padrao, ligada: false, porHora, porDia, aquecendo: 0 };   // o aquecimento ainda não começou
+    const teto = tetoDoAquecimento(dia);
+    if (teto !== null) { porDia = porDia === null ? teto : Math.min(porDia, teto); aquecendo = dia; }
+  }
+  return { ligada: r.ligada !== false, porHora, porDia, aquecendo };
+}
+
+/** O começo do dia de hoje em Brasília, como instante. */
+function comecoDoDiaEmBrasilia() {
+  return new Date(`${hojeEmBrasilia()}T00:00:00-03:00`).toISOString();
+}
+
+let espacoSorteadoMs = null;
+function espacoDaCaptacao(porHora) {
+  if (CAPTACAO_ESPACO_MS !== null) return CAPTACAO_ESPACO_MS;
+  if (espacoSorteadoMs === null) espacoSorteadoMs = (3600000 / Math.max(1, porHora)) * (0.6 + Math.random() * 0.8);
+  return espacoSorteadoMs;
+}
+
+/** Pode tentar de novo quem falhou? */
+function podeTentarDeNovo(antes) {
+  if (!antes || antes.situacao !== 'falhou') return false;
+  const erro = String(antes.erro || '');
+  if (ERRO_SEM_WHATSAPP.test(erro)) return false;   // não tem WhatsApp: tentar de novo não muda nada
+  if (ERRO_DA_LINHA.test(erro)) return true;   // a linha voltou (quem diz é a conferência da linha caída): na hora
+  return antes.tentativas < CAPTACAO_TENTATIVAS && Date.now() - Date.parse(antes.atualizado_em) > CAPTACAO_REENVIO_MS;
+}
 
 let captacaoSemTabela = false;
 let captacaoRodando = false;
@@ -17404,6 +17484,8 @@ async function buscarAlunosDaCaptacao() {
     await conferirFilaDaCaptacao();
     await informarCaptacao();
     if (!captacaoNoHorario()) return;
+    const ritmo = await ritmoDaCaptacao();
+    if (!ritmo.ligada) return;
     const { adv, erro } = await telefoneDaCaptacao();
     if (erro) { console.error('Captação: não consegui ler os telefones', erro.code || erro.message); return; }
     if (!adv) return;
@@ -17423,8 +17505,25 @@ async function buscarAlunosDaCaptacao() {
       } else console.error('Captação: não consegui contar os envios da hora', erroDaConta.code || erroDaConta.message);
       return;
     }
-    let vagas = CAPTACAO_POR_HORA - (count || 0);
+    let vagas = ritmo.porHora - (count || 0);
     if (vagas <= 0) return;
+    if (ritmo.porDia !== null) {
+      const { count: doDia, error: erroDoDia } = await supabase.from('zorvin_captacao')
+        .select('aluno_id', { count: 'exact', head: true }).gte('enfileirada_em', comecoDoDiaEmBrasilia());
+      if (erroDoDia) { console.error('Captação: não consegui contar os envios do dia', erroDoDia.code || erroDoDia.message); return; }
+      vagas = Math.min(vagas, ritmo.porDia - (doDia || 0));
+      if (vagas <= 0) return;
+    }
+    // UMA POR VEZ, com espaço: a última mensagem posta na fila tem de ter
+    // passado do espaço sorteado.
+    const espaco = espacoDaCaptacao(ritmo.porHora);
+    if (espaco > 0) {
+      const { data: ultima } = await supabase.from('zorvin_captacao')
+        .select('enfileirada_em').order('enfileirada_em', { ascending: false }).limit(1);
+      const quando = ultima && ultima[0] && Date.parse(ultima[0].enfileirada_em);
+      if (quando && Date.now() - quando < espaco) return;
+      vagas = Math.min(vagas, 1);
+    }
 
     const r = await chamarCaptacao('/alunos?situacao=pendente');
     if (r.status !== 200 || !r.corpo || !Array.isArray(r.corpo.alunos)) {
@@ -17454,11 +17553,11 @@ async function buscarAlunosDaCaptacao() {
     for (const aluno of alunos) {
       if (vagas <= 0 || desligando) break;
       const antes = visto.get(String(aluno.id));
-      if (antes && !(antes.situacao === 'falhou' && antes.tentativas < CAPTACAO_TENTATIVAS
-          && Date.now() - Date.parse(antes.atualizado_em) > CAPTACAO_REENVIO_MS)) continue;
-      if (await enfileirarAluno(aluno, adv, antes)) { vagas -= 1; mandados += 1; }
+      if (antes && !podeTentarDeNovo(antes)) continue;
+      if (await enfileirarAluno(aluno, adv, antes)) { vagas -= 1; mandados += 1; espacoSorteadoMs = null; }
     }
-    if (mandados) console.log(`Captação: ${mandados} mensagem(ns) de bolsa na fila, pelo telefone ${adv.nome}.`);
+    if (mandados) console.log(`Captação: ${mandados} mensagem(ns) de bolsa na fila, pelo telefone ${adv.nome}`
+      + (ritmo.aquecendo ? ` (aquecimento, dia ${ritmo.aquecendo}, até ${ritmo.porDia} por dia).` : '.'));
   } catch (e) {
     console.error('Captação:', (e && e.message) || e);
   } finally {
@@ -17488,7 +17587,8 @@ async function enfileirarAluno(aluno, adv, antes) {
   // A RESERVA: a linha nasce antes da fila. A outra ponte esbarra na chave.
   if (antes) {
     const { data: tomada } = await supabase.from('zorvin_captacao')
-      .update({ ...linha, tentativas: (antes.tentativas || 1) + 1 })
+      // A falha pela linha caída não conta tentativa: o aluno não tem culpa.
+      .update({ ...linha, tentativas: (antes.tentativas || 1) + (ERRO_DA_LINHA.test(String(antes.erro || '')) ? 0 : 1) })
       .eq('aluno_id', alunoId).eq('situacao', 'falhou').eq('atualizado_em', antes.atualizado_em).select('aluno_id');
     if (!tomada || !tomada.length) return false;
   } else {
