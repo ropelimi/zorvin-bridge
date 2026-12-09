@@ -7590,6 +7590,8 @@ app.get('/vantoro/status', (req, res) => {
   res.json({
     ok: true,
     configurado: Boolean(VANTORO_URL && VANTORO_TOKEN),
+    // O sistema de alunos (a captação): o painel mostra a Ficha do contato.
+    captacao: CAPTACAO_LIGADA,
     url: VANTORO_URL ? VANTORO_URL.replace(/\/\/[^/]+/, '//…') : null,
   });
 });
@@ -17149,7 +17151,7 @@ const CAPTACAO_TENTATIVAS = 3;
 // que serão enviadas automaticamente, não devem ser enviadas para quem a UNG
 // já enviou mensagem"*, e *"podem ser enviadas para quem a UNG enviou
 // mensagem mas o contato não respondeu"*. O status de atendimento da UNG vem
-// em cada aluno (`ung.codigo`): 1 · mandou mensagem e a UNG não respondeu;
+// em cada aluno (`envio.ung.codigo`): 1 · mandou mensagem e a UNG não respondeu;
 // 2 · recebeu informações e não respondeu; 3 · sem interesse; 4 · matriculado;
 // 5 · não tem prova. Recebem só os códigos desta lista (padrão 1 e 2). O
 // sistema da UNG libera só o 1 na lista dos pendentes, e por isso a ponte pede
@@ -17564,6 +17566,89 @@ async function casoDaCaptacao(contato) {
   const contagem = [aluno && 'os dados da bolsa do aluno (sistema da UNG)', catalogo && 'o catálogo de cursos da UNG'].filter(Boolean).join(' e ');
   return { lido: true, fonte: 'captacao', texto: partes.join('\n'), contagem, andamentosComDocumento: [], subsidios: 0 };
 }
+
+// A FICHA DO CONTATO (09/12), pedido do Rodrigo: *"para UNG, o que seria a
+// "Ficha no Vantoro", crie uma "Ficha do contato" que são os dados dos
+// contatos mesmo, puxando da integração com o sistema da UNG"*.
+//
+// O painel pergunta pela conversa aberta. A conversa é lida COMO QUEM PEDIU
+// (a regra de acesso vale): ninguém lê a ficha de um contato de um telefone
+// que não atende. O aluno é achado primeiro pela captação (o mesmo aluno a
+// quem o Zorvin mandou a mensagem) e, sem ela, pelo telefone, na lista do
+// sistema da UNG. Os dados vêm do sistema da UNG na hora (a situação e o
+// status mudam), e, com ele fora do ar, do que a captação guardou.
+const FICHA_DA_UNG_MS = Number(process.env.FICHA_DA_UNG_MS) || 5 * 60 * 1000;
+let alunosDaUng = null; // { ate, lista }
+let alunosDaUngEmVoo = null;
+function chaveDoZap(n) {
+  let d = String(n || '').replace(/\D/g, '');
+  if (d.length >= 12 && d.startsWith('55')) d = d.slice(2);
+  if (d.length < 10) return null;
+  return d.slice(0, 2) + d.slice(-8);
+}
+async function listaDeAlunosDaUng() {
+  if (alunosDaUng && alunosDaUng.ate > Date.now()) return alunosDaUng.lista;
+  if (!alunosDaUngEmVoo) {
+    alunosDaUngEmVoo = (async () => {
+      const r = await chamarCaptacao('/alunos?situacao=todas');
+      if (r.status === 200 && r.corpo && Array.isArray(r.corpo.alunos)) {
+        alunosDaUng = { ate: Date.now() + FICHA_DA_UNG_MS, lista: r.corpo.alunos };
+        return r.corpo.alunos;
+      }
+      return null;
+    })().finally(() => { alunosDaUngEmVoo = null; });
+  }
+  return alunosDaUngEmVoo;
+}
+function fichaDoAluno(a) {
+  if (!a) return null;
+  const envio = a.envio || {};
+  const ung = envio.ung || a.ung || null;
+  return {
+    id: a.id || null, nome: a.nome || null, zap: a.zap || null,
+    cursos: Array.isArray(a.cursos) ? a.cursos : [], turno: a.turno || null,
+    nota: a.nota != null ? a.nota : null, bolsa: a.bolsa || null,
+    mensagem: a.mensagem && a.mensagem.texto ? a.mensagem.texto : null,
+    envio: { situacao: envio.situacao || null, enviadaEm: envio.enviadaEm || null,
+             respondeuEm: envio.respondeuEm || null, saiuEm: envio.saiuEm || null },
+    ung: ung ? { codigo: ung.codigo != null ? ung.codigo : null, texto: ung.texto || null } : null,
+  };
+}
+app.options('/captacao/ficha', (req, res) => { liberarCors(res); res.sendStatus(204); });
+app.get('/captacao/ficha', rotaVantoro(async (req) => {
+  if (!CAPTACAO_LIGADA) return { status: 404, corpo: { ok: false, erro: 'Este Zorvin não está ligado a um sistema de alunos.' } };
+  const conversaId = String(req.query.conversa_id || '').trim();
+  if (!conversaId) return { status: 400, corpo: { ok: false, erro: 'Informe a conversa.' } };
+  const jwt = String(req.headers.authorization || '').slice(7).trim();
+  const { data: convs, error } = await bancoComo(jwt).from('conversas')
+    .select('id, contato_id, contato:contato_id (numero)').eq('id', conversaId).limit(1);
+  if (error) return { status: 502, corpo: { ok: false, erro: 'Não consegui ler a conversa.' } };
+  const conv = (convs || [])[0];
+  if (!conv) return { status: 404, corpo: { ok: false, erro: 'Não achei esta conversa.' } };
+  const numero = conv.contato && conv.contato.numero;
+  if (String(numero || '').startsWith('grupo:')) return { status: 200, corpo: { ok: true, aluno: null, grupo: true } };
+
+  let guardado = null;
+  if (!captacaoSemTabela && conv.contato_id) {
+    const { data } = await supabase.from('zorvin_captacao').select('aluno_id, dados, situacao')
+      .eq('contato_id', conv.contato_id).order('enfileirada_em', { ascending: false }).limit(1);
+    guardado = (data || [])[0] || null;
+  }
+  const lista = await listaDeAlunosDaUng().catch(() => null);
+  let aluno = null;
+  if (lista) {
+    if (guardado) aluno = lista.find((a) => a && a.id === guardado.aluno_id) || null;
+    const chave = chaveDoZap(numero);
+    if (!aluno && chave) aluno = lista.find((a) => a && chaveDoZap(a.zap) === chave) || null;
+  }
+  if (aluno) return { status: 200, corpo: { ok: true, aluno: fichaDoAluno(aluno), de: 'sistema' } };
+  if (guardado) {
+    return { status: 200, corpo: { ok: true, aluno: fichaDoAluno({ id: guardado.aluno_id, ...(guardado.dados || {}) }), de: 'guardado',
+                                   aviso: lista ? null : 'O sistema da UNG não respondeu agora: estes são os dados de quando a mensagem foi enviada.' } };
+  }
+  if (!lista) return { status: 502, corpo: { ok: false, erro: 'Não consegui falar com o sistema da UNG agora. Tente de novo daqui a pouco.' } };
+  return { status: 200, corpo: { ok: true, aluno: null } };
+}));
 
 setInterval(() => { buscarAlunosDaCaptacao().catch(() => {}); }, CAPTACAO_INTERVALO_MS).unref();
 setTimeout(() => { buscarAlunosDaCaptacao().catch(() => {}); }, CAPTACAO_PRIMEIRA_MS).unref();

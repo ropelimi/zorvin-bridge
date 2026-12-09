@@ -33391,6 +33391,43 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
       ok("…e, com o sistema da UNG falhando, fica o último catálogo que deu certo", r3.status === 200 && /Pedagogia \(EAD\)/.test(t3), t3.slice(0, 300));
     } finally { await t.parar(); await ung.parar(); await claude.parar(); }
   }
+  // ---- 169j. a Ficha do contato vem do sistema da UNG ----
+  {
+    const al20 = { ...aluno("al-20", "5511987650020", "FULANA DA FICHA"), envio: { situacao: "enviada", enviadaEm: "2026-12-08T13:00:00Z", ung: { codigo: 2, texto: "2 · Recebeu informações e não respondeu" } } };
+    const ung = await subirUng([al20]);
+    const agora = new Date().toISOString();
+    const t = await subirTudo(ENV(ung), { tabelas: {
+      contatos: [{ id: "ct-f1", numero: "551187650020", nome: "Fulana" }, { id: "ct-f2", numero: "5511987650099", nome: "Ciclano" },
+                 { id: "ct-f3", numero: "5511987650077", nome: "Sem cadastro" }],
+      conversas: [{ id: "cv-f1", contato_id: "ct-f1", advogado_id: TELEFONE.id, ultima_atividade: agora },
+                  { id: "cv-f2", contato_id: "ct-f2", advogado_id: TELEFONE.id, ultima_atividade: agora },
+                  { id: "cv-f3", contato_id: "ct-f3", advogado_id: TELEFONE.id, ultima_atividade: agora }],
+      zorvin_captacao: [{ aluno_id: "al-99", contato_id: "ct-f2", conversa_id: "cv-f2", situacao: "enviada",
+                          dados: aluno("al-99", "5511987650099", "CICLANO GUARDADO"), enfileirada_em: agora }],
+    } });
+    const ficha = (id, auth = "Bearer jwt-bom") => fetch(`http://127.0.0.1:${t.porta}/captacao/ficha?conversa_id=${id}`, { headers: auth ? { Authorization: auth } : {} })
+      .then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+    try {
+      const st = await fetch(`http://127.0.0.1:${t.porta}/vantoro/status`).then((r) => r.json());
+      ok("169j o status diz que há sistema de alunos", st.captacao === true, JSON.stringify(st));
+      const semLogin = await ficha("cv-f1", null);
+      ok("…sem login, nada", semLogin.status === 401, String(semLogin.status));
+      const f1 = await ficha("cv-f1");
+      const a1 = f1.json && f1.json.aluno;
+      ok("…acha o aluno pelo telefone, também na forma sem o nono dígito", f1.status === 200 && a1 && a1.id === "al-20" && f1.json.de === "sistema", JSON.stringify(f1));
+      ok("…com o nome, os cursos, a nota, a bolsa, a mensagem e o status da UNG", a1 && a1.nome === "FULANA DA FICHA" && a1.cursos.length && a1.nota === 82
+         && a1.bolsa && a1.mensagem && a1.ung && a1.ung.codigo === 2 && a1.envio.situacao === "enviada", JSON.stringify(a1));
+      const f2 = await ficha("cv-f2");
+      ok("…o que o sistema não tem mais vem do que a captação guardou", f2.status === 200 && f2.json.aluno && f2.json.aluno.nome === "CICLANO GUARDADO" && f2.json.de === "guardado", JSON.stringify(f2));
+      const f3 = await ficha("cv-f3");
+      ok("…e quem não é aluno ganha ficha vazia, e não erro", f3.status === 200 && f3.json.aluno === null, JSON.stringify(f3));
+      const pedidosAntes = ung.pedidos.filter((p) => /situacao=todas/.test(p.busca)).length;
+      await ficha("cv-f1");
+      ok("…a lista do sistema fica guardada uns minutos", ung.pedidos.filter((p) => /situacao=todas/.test(p.busca)).length === pedidosAntes, String(pedidosAntes));
+      const nada = await ficha("cv-nao-existe");
+      ok("…a conversa que não existe é dita", nada.status === 404, String(nada.status));
+    } finally { await t.parar(); await ung.parar(); }
+  }
   // ---- 169i. quem a UNG já atendeu: só os status 1 e 2 recebem ----
   {
     // como o sistema da UNG manda de verdade: o status mora em envio.ung
