@@ -1879,10 +1879,14 @@ que ser algo como 'oi, aqui é do escritório Canaverde & Aguiar. Referente ao s
 processo contra o (nome do Réu)…'"*, e sem a oferta de falar com a equipe, *"a
 ideia é que o cliente já se sinta falando com um humano"*. A primeira mensagem
 diz o nome do escritório (`zorvin_copiloto.nome_do_escritorio`) e chama o
-processo de *"o seu processo para limpar o seu nome"*, sem a parte contrária
-nem o número (pedido do Rodrigo no mesmo dia: *"Ao invés de falar 'seu processo
-contra o (nome do réu)', melhor mudarmos para 'seu processo para limpar seu
-nome'"*); nenhuma diz
+processo **pelo assunto dele, lido no caso** (o tipo da ação, a tarefa e a
+determinação): "o seu processo para limpar o seu nome" no limpa nome (a
+maioria), "o seu processo do golpe bancário" no golpe, e assim por diante. Sem
+o assunto claro, "o seu processo". Pedido do Rodrigo no mesmo dia, depois de
+uma primeira versão que dizia limpa nome sempre: *"Nem todos são de limpa nome
+… Faça o Quazar usar sua inteligência … Se for necessário falar o nome do réu
+também, pode ser falado."* A parte contrária pode ser dita quando ajuda o
+cliente a saber de qual processo se trata; o número, nunca. Nenhuma diz
 assistente virtual, robô, IA nem Quazar, nenhuma oferece outra pessoa, e
 nenhuma inventa nome de atendente. **Só se o cliente perguntar diretamente** se
 é robô ou com quem fala, ele não esconde (a régua do dia, 25/11). Na conversa e
