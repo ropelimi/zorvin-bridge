@@ -9023,6 +9023,9 @@ function comoOPainelEspera(u) {
     email: u.email || '',
     admin: Boolean(u.admin),
     ativo: u.ativo !== false,
+    // A FILA RESTRITA (094): a pessoa só vê as conversas passadas à fila.
+    // Num banco sem a coluna ela não vem, e vale falso.
+    so_encaminhadas: u.so_encaminhadas === true,
     // SEM VANTORO, QUEM ESTÁ NA LISTA JÁ ENTROU — a linha de `usuarios` nasce
     // com a conta. Lá, a lista vem do Vantoro e pode ter gente que nunca abriu
     // o Zorvin; aqui isso não existe, e dizer "ainda não entrou" para todo
@@ -9035,9 +9038,21 @@ function comoOPainelEspera(u) {
   };
 }
 
+// A EQUIPE, PELAS COLUNAS DO NOME — e `so_encaminhadas` (094) quando existe.
+// Pelo nome, e não `*`: é a coluna `acesso` que falta que faz a aba dizer
+// "rode o 002" em vez de abrir vazia. Sem o 094, lê de novo sem a coluna da
+// fila, e o recurso só não existe ali.
+async function lerAEquipeDaqui() {
+  const base = 'id, login, nome, email, admin, ativo, acesso';
+  const r = await lerTudo('usuarios', `${base}, so_encaminhadas`);
+  if (r.error && /so_encaminhadas/.test(`${r.error.message || ''} ${r.error.details || ''}`)) {
+    return lerTudo('usuarios', base);
+  }
+  return r;
+}
+
 async function listarAtendentesDaqui() {
-  const { data, error } = await lerTudo(
-    'usuarios', 'id, login, nome, email, admin, ativo, acesso');
+  const { data, error } = await lerAEquipeDaqui();
   if (error) {
     // SEM A COLUNA, A TELA NÃO PODE ABRIR VAZIA E CALADA. É a armadilha nº 2 do
     // painel: desenhar ausência no lugar de falha. Aqui ela vira uma frase que
@@ -9060,8 +9075,7 @@ async function gravarAtendenteDaqui(req, usuario) {
   const quem = String(c.usuario_id || c.usuario || '').trim();
   if (!quem) return { status: 400, corpo: { ok: false, erro: 'Informe de quem é a permissão.' } };
 
-  const { data: gente, error: erroLe } = await lerTudo(
-    'usuarios', 'id, login, nome, email, admin, ativo, acesso');
+  const { data: gente, error: erroLe } = await lerAEquipeDaqui();
   if (erroLe) {
     if (semAColuna(erroLe)) {
       return { status: 503, corpo: { ok: false,
@@ -9128,6 +9142,9 @@ async function gravarAtendenteDaqui(req, usuario) {
   const mudanca = { acesso };
   if (mexeNoAdmin) mudanca.admin = Boolean(c.admin);
   if (Object.prototype.hasOwnProperty.call(c, 'ativo')) mudanca.ativo = Boolean(c.ativo);
+  // A FILA RESTRITA (094): só vai na gravação quando a tela manda, e a tela
+  // só manda num Zorvin com a fila. Mencionada num banco sem o 094, daria 42703.
+  if (Object.prototype.hasOwnProperty.call(c, 'so_encaminhadas')) mudanca.so_encaminhadas = Boolean(c.so_encaminhadas);
 
   const { error: erroGrava } = await supabase
     .from('usuarios').update(mudanca).eq('id', alvo.id);
@@ -12778,6 +12795,37 @@ setTimeout(() => { aprenderComAsConversas().catch(() => {}); }, APRENDER_PRIMEIR
 setInterval(() => { aprenderComAsConversas().catch(() => {}); }, APRENDER_INTERVALO_MS).unref();
 
 // ============================================================
+//  A FILA RESTRITA: O QUAZAR NÃO RESPONDE NA CONVERSA PASSADA A ELA (094)
+//
+//  Pedido da UNG (10/12): a conversa passada ao "núcleo" é de gente, e o
+//  Quazar para de responder sozinho nela (de dia, à noite e em quem espera),
+//  para o aluno não receber informação repetida ou diferente da que o núcleo
+//  vai dar. Quem passa é o painel (`conversas.encaminhada_em`).
+//
+//  - sem a coluna (um banco antes do 094), a lista passa como veio, e isso é
+//    lembrado até a ponte reiniciar;
+//  - a leitura que falha por outro motivo segura a volta inteira (a lista
+//    vazia): responder numa conversa do núcleo é o erro caro, e esperar a
+//    volta seguinte é o barato.
+// ============================================================
+let filaRestritaSemColuna = false;
+async function semAsDaFilaRestrita(data) {
+  const lista = Array.isArray(data) ? data : [];
+  if (!lista.length || filaRestritaSemColuna) return lista;
+  const ids = [...new Set(lista.map((it) => it && it.conversa_id).filter(Boolean))];
+  if (!ids.length) return lista;
+  const { data: linhas, error } = await supabase.from('conversas')
+    .select('id, encaminhada_em').in('id', ids).not('encaminhada_em', 'is', null);
+  if (error) {
+    if (semAColuna(error)) { filaRestritaSemColuna = true; return lista; }
+    console.error(`fila restrita: não consegui conferir quais conversas foram passadas (${error.code || 'sem código'}) — o Quazar espera a próxima volta`, error.message);
+    return [];
+  }
+  const passadas = new Set((linhas || []).map((l) => String(l.id)));
+  return lista.filter((it) => !passadas.has(String(it.conversa_id)));
+}
+
+// ============================================================
 //  O QUAZAR À NOITE, EM ENSAIO (script 055, 06/11)
 //
 //  Pedido do Rodrigo: o Quazar responde, à noite, quem escreve com o
@@ -13338,7 +13386,7 @@ async function quazarDaNoite() {
     }
     if (tentativasDaNoite.size > 2000) tentativasDaNoite.clear();
     const agora = Date.now();
-    const daVez = (Array.isArray(data) ? data : []).filter((it) => {
+    const daVez = (await semAsDaFilaRestrita(data)).filter((it) => {
       const t = tentativasDaNoite.get(`${it.conversa_id}|${it.cliente_ate_id}`);
       return !t || (t.proxima > 0 && t.proxima <= agora);
     }).slice(0, QUAZAR_NOITE_POR_VOLTA);
@@ -14367,7 +14415,7 @@ async function quazarDeDia() {
     }
     if (tentativasDoDia.size > 2000) tentativasDoDia.clear();
     const agora = Date.now();
-    const daVez = (Array.isArray(data) ? data : []).filter((it) => {
+    const daVez = (await semAsDaFilaRestrita(data)).filter((it) => {
       const t = tentativasDoDia.get(`${it.conversa_id}|${it.cliente_ate_id}`);
       return !t || (t.proxima > 0 && t.proxima <= agora);
     }).slice(0, QUAZAR_DIA_POR_VOLTA);
@@ -16238,7 +16286,7 @@ async function quazarRespondeQuemEspera() {
     }
     if (tentativasDaResposta.size > 2000) tentativasDaResposta.clear();
     const agora = Date.now();
-    const daVez = (Array.isArray(data) ? data : []).filter((it) => {
+    const daVez = (await semAsDaFilaRestrita(data)).filter((it) => {
       const t = tentativasDaResposta.get(it.id);
       return !t || (t.proxima > 0 && t.proxima <= agora);
     }).slice(0, QUAZAR_RESPONDE_POR_VOLTA);

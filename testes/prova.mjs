@@ -34511,5 +34511,138 @@ console.log("\n175. A assinatura e as menções (093)");
   await t2.parar();
 }
 
+
+// ============================================================
+//  176. A FILA RESTRITA (094), num Postgres de verdade (10/12)
+//
+//  O núcleo da UNG vê só as conversas passadas a ele. A seção guarda:
+//    - num banco limpo, não faz nada;
+//    - quem tem a marca vê só as conversas da fila, as notas, as etiquetas e
+//      os contatos delas, e não tira a conversa da fila;
+//    - quem não tem a marca vê tudo, como antes;
+//    - a conferência diz que deu certo, e rodar de novo não muda nada.
+// ============================================================
+{
+  console.log("\n176. A fila restrita (094), num Postgres de verdade");
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 094 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const fs = await import("node:fs");
+    const S094 = fs.readFileSync(new URL("../sql/automaticos/094-a-fila-restrita.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    async function bancoNovo() {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const cl = new pg.Client({ connectionString: u.toString(), ssl: false }); await cl.connect(); clientes.push(cl);
+      return cl;
+    }
+    const conferencia = async (c) => {
+      const r = await c.query(S094);
+      const ultimo = Array.isArray(r) ? r[r.length - 1] : r;
+      return Object.fromEntries(ultimo.rows.map((x) => [x.item, x.resposta]));
+    };
+    const guardado = async (fn) => { try { return await fn(); } catch (e) { return { erro: e.message, codigo: e.code }; } };
+    const NUCLEO = "11111111-1111-1111-1111-111111111111", EQUIPE = "22222222-2222-2222-2222-222222222222";
+    const C1 = "aaaaaaaa-0000-0000-0000-000000000001", C2 = "aaaaaaaa-0000-0000-0000-000000000002";
+    const K1 = "bbbbbbbb-0000-0000-0000-000000000001", K2 = "bbbbbbbb-0000-0000-0000-000000000002";
+    const como = async (c, quem, sql, args = []) => {
+      await c.query("begin");
+      try {
+        await c.query("set local role authenticated");
+        await c.query("select set_config('request.jwt.claim.sub', $1, true)", [quem || ""]);
+        const r = await guardado(() => c.query(sql, args));
+        await c.query("commit");
+        return r;
+      } catch (e) { await c.query("rollback").catch(() => {}); return { erro: e.message }; }
+    };
+    try {
+      // ---- 176a. banco limpo ----
+      const vazio = await bancoNovo();
+      const cv = await conferencia(vazio);
+      ok("176a num banco limpo, não faz nada", cv["sem as tabelas do Zorvin"] === "a fila restrita não foi criada", JSON.stringify(cv));
+
+      // ---- 176b. o banco com o Zorvin (as regras de leitura de sempre: `true`) ----
+      const c = await bancoNovo();
+      await c.query(`
+        do $$ begin
+          if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
+          if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
+        end $$;
+        create schema if not exists auth;
+        create or replace function auth.uid() returns uuid language sql stable
+          as $f$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $f$;
+        grant usage on schema auth to authenticated, anon;
+        grant usage on schema public to authenticated, anon;
+        alter default privileges in schema public grant all on tables to anon, authenticated;
+        alter default privileges in schema public grant execute on functions to anon, authenticated;
+        create table usuarios (id uuid primary key, nome text, admin boolean not null default false, ativo boolean not null default true);
+        create table zorvin_palavras (id boolean primary key default true, singular text);
+        create table contatos (id uuid primary key, nome text);
+        create table conversas (id uuid primary key, contato_id uuid references contatos(id));
+        create table notas (id serial primary key, conversa_id uuid references conversas(id), texto text);
+        create table conversa_tags (conversa_id uuid references conversas(id), tag_id int);
+        insert into usuarios values ('${NUCLEO}', 'Núcleo', false, true), ('${EQUIPE}', 'Equipe', false, true);
+        insert into zorvin_palavras values (true, 'telefone');
+        insert into contatos values ('${K1}', 'Aluno 1'), ('${K2}', 'Aluno 2');
+        insert into conversas values ('${C1}', '${K1}'), ('${C2}', '${K2}');
+        insert into notas (conversa_id, texto) values ('${C1}', 'n1'), ('${C2}', 'n2');
+        insert into conversa_tags values ('${C1}', 1), ('${C2}', 2);
+        do $$ declare t text; begin
+          foreach t in array array['usuarios','contatos','conversas','notas','conversa_tags','zorvin_palavras'] loop
+            execute format('alter table %I enable row level security', t);
+            execute format('create policy todos on %I for all to authenticated using (true) with check (true)', t);
+          end loop;
+        end $$;
+        grant all on all tables in schema public to authenticated;`);
+      const c1 = await conferencia(c);
+      ok("176b a instalação não acusa defeito",
+         c1["a fila restrita existe"] === "true" && c1["quem só vê a fila não vê o resto"] === "true"
+         && c1["quem não entrou não chama a função"] === "true" && c1["pessoas que só veem a fila"] === "0", JSON.stringify(c1));
+      const marca = (await c.query("select count(*)::int n from usuarios where so_encaminhadas")).rows[0].n;
+      ok("…e a conferência desfaz a marca que pôs para conferir", marca === 0, String(marca));
+
+      // ---- 176c. sem a marca, tudo como antes ----
+      await c.query(`update conversas set encaminhada_em = now(), encaminhada_por = '${EQUIPE}' where id = '${C1}'`);
+      const antes = await como(c, NUCLEO, "select (select count(*) from conversas)::int cv, (select count(*) from notas)::int n, (select count(*) from contatos)::int k");
+      ok("176c sem a marca, a pessoa vê tudo, como antes", antes.rows?.[0]?.cv === 2 && antes.rows[0].n === 2 && antes.rows[0].k === 2, JSON.stringify(antes.rows || antes.erro));
+
+      // ---- 176d. com a marca, só a fila ----
+      await c.query(`update usuarios set so_encaminhadas = true where id = '${NUCLEO}'`);
+      const v = await como(c, NUCLEO, `select (select string_agg(id::text, ',') from conversas) cv,
+                                              (select string_agg(texto, ',') from notas) n,
+                                              (select string_agg(tag_id::text, ',') from conversa_tags) t,
+                                              (select string_agg(nome, ',') from contatos) k`);
+      ok("176d com a marca, a pessoa vê só a conversa da fila, e as notas, etiquetas e o contato dela",
+         v.rows?.[0]?.cv === C1 && v.rows[0].n === "n1" && v.rows[0].t === "1" && v.rows[0].k === "Aluno 1", JSON.stringify(v.rows || v.erro));
+      const tirar = await como(c, NUCLEO, `update conversas set encaminhada_em = null where id = '${C1}'`);
+      const aindaNaFila = (await c.query(`select encaminhada_em is not null v from conversas where id = '${C1}'`)).rows[0].v;
+      ok("…e não tira a conversa da fila", Boolean(tirar.erro) && aindaNaFila === true, JSON.stringify(tirar.erro || tirar.rowCount));
+      const mudarFora = await como(c, NUCLEO, `update conversas set contato_id = contato_id where id = '${C2}'`);
+      ok("…nem mexe na conversa de fora", mudarFora.rowCount === 0, JSON.stringify(mudarFora.rowCount ?? mudarFora.erro));
+
+      // ---- 176e. quem não tem a marca continua vendo as duas ----
+      const e = await como(c, EQUIPE, "select count(*)::int n from conversas");
+      ok("176e quem não tem a marca continua vendo tudo", e.rows?.[0]?.n === 2, JSON.stringify(e.rows || e.erro));
+
+      // ---- 176f. rodar de novo ----
+      const c2 = await conferencia(c);
+      const ainda = (await c.query("select (select count(*) from conversas where encaminhada_em is not null)::int f, (select count(*) from usuarios where so_encaminhadas)::int u")).rows[0];
+      ok("176f rodar de novo não muda a marca nem a fila", c2["conversas na fila"] === "1" && c2["pessoas que só veem a fila"] === "1" && ainda.f === 1 && ainda.u === 1, JSON.stringify({ c2, ainda }));
+    } catch (e) {
+      ok("a seção 176 rodou até o fim", false, e.stack || e.message);
+    } finally {
+      for (const cl of clientes) await cl.end().catch(() => {});
+      for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
+      await raiz.end().catch(() => {});
+    }
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
