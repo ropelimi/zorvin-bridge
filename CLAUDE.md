@@ -191,6 +191,47 @@ Variáveis de ambiente (no Render):
   180) é a janela. Ver "O LegalMail lê os documentos do cliente (script 092,
   10/12)".
 
+## A assinatura nos grupos e no Acordos, e o "@" nos grupos (script 093, 10/12)
+
+Pedido do Rodrigo: *"Para os grupos, somente para os grupos, em todos os
+telefones e também em todas as conversas do departamento Acordos, preciso que
+toda a mensagem enviada apareça com a assinatura de quem é o usuário que está
+conversando"* ("Rodrigo Sousa:" na primeira linha), e, só nos grupos, marcar
+alguém com "@", como no WhatsApp.
+
+| peça | o quê |
+|---|---|
+| `departamentos.assinar_mensagens` (093) | o departamento cujas conversas assinam. Nasce ligado só no Acordos (a semente `assinatura:acordos-093`): desligado depois, rodar de novo não religa |
+| `fila_envio.mencoes` (093) | quem a mensagem marca: `[{numero, nome}]`, escrito pelo painel |
+| `zorvin_participantes_do_grupo` (093) | quem está em cada grupo (o contato do grupo, o número, o lid e o nome), anotado pela ponte a cada mensagem de grupo e semeado da caixa de entrada. Quem entrou lê os dos grupos que vê; só a ponte grava |
+
+**A assinatura** (`deveAssinar`, `textoQueSai`, no `index.js`):
+- só a mensagem de gente pelo painel (`enviado_por_id` e `enviado_por`); o
+  Quazar, o aviso de audiência, a captação e a mandada pelo celular não;
+- no texto, na legenda do anexo e na correção (a edição troca o texto inteiro);
+  o anexo sem legenda ganha o nome sozinho; o áudio e a figurinha, nada;
+- no grupo (`grupo:` no número do contato) de qualquer telefone, ou no
+  departamento que assina (lido de 5 em 5 minutos; sem o 093, nenhum, e o
+  grupo continua assinando);
+- **só o que vai ao WhatsApp muda**: o histórico guarda o texto como foi
+  escrito (a bolha já diz quem mandou), e o eco do envio é conferido contra as
+  formas possíveis (`textosPossiveisDoItem`).
+
+**A menção:** o painel escreve "@Nome" no texto e manda `mencoes`; a ponte
+troca cada "@Nome" (o mais longo primeiro) por "@<número>" e manda os números
+no campo `mentions` da Uazapi, separados por vírgula. **O formato do campo não
+foi conferido na documentação** (docs.uazapi.com não abre desta sessão): é o
+que se sabe dela, e precisa de um teste num grupo de verdade. **A menção que
+chega** vem pela identidade nova (`mentionedJID` com `@lid`, medido: as 41 dos
+últimos 30 dias), e o "@<lid>" do texto vira "@Nome" quando o nome é conhecido
+(`nomesNasMencoes`). Sem a tabela, a lista para até reiniciar, com uma linha
+no log.
+
+Prova: seção 175 (o grupo assinado com a menção em número e `mentions`, o
+Comercial sem assinar, o Acordos assinando, o Quazar e a mensagem sem autor
+sem assinar, o anexo sem legenda, o texto guardado como foi escrito, o
+participante anotado, o "@lid" virando o nome, e sem o 093).
+
 ## O LegalMail lê os documentos do cliente (script 092, 10/12)
 
 Pedido do Rodrigo: o Vitor, da LegalMail, precisa ler os documentos que o

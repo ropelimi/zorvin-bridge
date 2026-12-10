@@ -2342,7 +2342,7 @@ async function processarEventoDoWebhook(corpo) {
     // então o mesmo anexo trazia a legenda quando importado e a perdia quando
     // chegava ao vivo. Duas leituras diferentes do mesmo campo é sempre uma
     // delas errada.
-    const texto = textoDoQueNaoEAnexo(m)
+    let texto = textoDoQueNaoEAnexo(m)
       || m.text || (typeof m.content === 'string' ? m.content : '') || m.caption || null;
 
     // Miniatura embutida (prévia imediata, baixa resolução). Vale para a
@@ -2400,6 +2400,13 @@ async function processarEventoDoWebhook(corpo) {
     if (tipo === 'texto' && !texto && !midiaUrl) {
       console.log('Ignorado: evento sem texto e sem mídia. Corpo:', JSON.stringify(m).slice(0, 500));
       return;
+    }
+
+    // NO GRUPO, quem escreveu entra na lista de quem dá para marcar com "@",
+    // e o "@<número>" de uma menção vira o nome (10/12). Ver `nomesNasMencoes`.
+    if (chat.ehGrupo) {
+      anotarParticipante(contato.id, m);
+      texto = await nomesNasMencoes(texto, m, contato.id);
     }
 
     const base = {
@@ -5179,6 +5186,165 @@ function tirarEcoDoQueEstaSaindo(itemId) {
   return Date.now() - eco.anotadoEm > ECO_ANOTACAO_MS ? null : eco;
 }
 
+// ------------------------------------------------------------
+//  A ASSINATURA E AS MENÇÕES (10/12)
+//
+//  Pedido do Rodrigo: nos GRUPOS (de qualquer telefone) e em TODAS as
+//  conversas do departamento Acordos, a mensagem que a equipe manda pelo
+//  Zorvin sai com o nome de quem escreveu na primeira linha:
+//
+//      Rodrigo Sousa:
+//      Oi, tudo bem?
+//
+//  E, só nos grupos, dá para marcar alguém com "@", como no WhatsApp.
+//
+//  O QUE ASSINA: só a mensagem de GENTE pelo painel (`enviado_por_id`). O
+//  Quazar, o aviso de audiência e a captação saem como sempre. O texto, a
+//  legenda do anexo e a correção (a edição troca o texto inteiro: sem a
+//  assinatura, corrigir a apagaria). O áudio e a figurinha não têm legenda.
+//  O anexo sem legenda ganha o nome sozinho, sem os dois pontos.
+//
+//  O DEPARTAMENTO QUE ASSINA mora no banco (`departamentos.assinar_mensagens`,
+//  script 093), e não num nome escrito aqui: nasce ligado só no Acordos.
+//
+//  A CONVERSA NO ZORVIN NÃO GANHA A ASSINATURA: o histórico guarda o texto
+//  como foi escrito (a bolha já diz quem mandou), e a menção como "@Nome".
+//  Quem muda é só o que vai ao WhatsApp — por isso o eco do envio é conferido
+//  contra as duas formas (`textosPossiveisDoItem`).
+//
+//  A MENÇÃO: o painel escreve "@Nome" no texto e manda, em `mencoes`, quem é
+//  cada um ({numero, nome}). Aqui cada "@Nome" vira "@<número>", e os números
+//  vão no campo `mentions` da Uazapi, separados por vírgula: é assim que o
+//  WhatsApp pinta a menção com o nome e avisa a pessoa. Os nomes mais longos
+//  primeiro, para "@Ana" não comer o começo de "@Ana Paula".
+// ------------------------------------------------------------
+const ASSINAM_SEMPRE = ['texto', 'imagem', 'video', 'documento', 'edicao'];
+let departamentosQueAssinam = { ids: null, lidoEm: 0 };
+
+async function idsQueAssinam() {
+  if (departamentosQueAssinam.ids && Date.now() - departamentosQueAssinam.lidoEm < 5 * 60 * 1000) {
+    return departamentosQueAssinam.ids;
+  }
+  const { data, error } = await supabase.from('departamentos').select('id').eq('assinar_mensagens', true);
+  if (error) {
+    // SEM O 093 (ou o banco tossindo): nenhum departamento assina, e os
+    // grupos continuam assinando. Fica com o que já sabia, se sabia.
+    if (!departamentosQueAssinam.ids) console.warn(`Assinatura: não consegui ler os departamentos que assinam (${error.message}).`);
+    return departamentosQueAssinam.ids || new Set();
+  }
+  departamentosQueAssinam = { ids: new Set((data || []).map((d) => d.id)), lidoEm: Date.now() };
+  return departamentosQueAssinam.ids;
+}
+
+async function deveAssinar(item, conv) {
+  if (!item || !item.enviado_por_id || !String(item.enviado_por || '').trim()) return false;
+  if (item.pelo_quazar || item.aviso_vantoro_id || item.captacao_aluno_id) return false;
+  if (!ASSINAM_SEMPRE.includes(item.tipo || 'texto')) return false;
+  if (ehGrupoPeloNumero(conv && conv.contato && conv.contato.numero)) return true;
+  const dep = conv && conv.advogado && conv.advogado.departamento_id;
+  if (dep == null) return false;
+  return (await idsQueAssinam()).has(dep);
+}
+
+function ehGrupoPeloNumero(numero) {
+  return String(numero || '').startsWith('grupo:');
+}
+
+function mencoesDoItem(item) {
+  const lista = Array.isArray(item && item.mencoes) ? item.mencoes : [];
+  return lista
+    .map((x) => ({ numero: String((x && x.numero) || '').replace(/\D/g, ''), nome: String((x && x.nome) || '').trim() }))
+    .filter((x) => x.numero.length >= 8 && x.nome)
+    .sort((a, b) => b.nome.length - a.nome.length);
+}
+
+/** O texto que vai ao WhatsApp, e quem ele marca. */
+function textoQueSai(item, assinar) {
+  let texto = String((item && item.texto) || '');
+  const mencoes = [];
+  for (const m of mencoesDoItem(item)) {
+    const alvo = '@' + m.nome;
+    if (!texto.includes(alvo)) continue;
+    texto = texto.split(alvo).join('@' + m.numero);
+    if (!mencoes.includes(m.numero)) mencoes.push(m.numero);
+  }
+  if (assinar) {
+    const nome = String(item.enviado_por).trim();
+    texto = texto.trim() ? `${nome}:\n${texto}` : nome;
+  }
+  return { texto, mencoes };
+}
+
+/** As formas em que o texto de um item pode voltar no eco: como foi escrito,
+ *  com as menções em número, e com a assinatura. */
+function textosPossiveisDoItem(item) {
+  const formas = [String((item && item.texto) || ''), textoQueSai(item, false).texto];
+  if (item && String(item.enviado_por || '').trim()) formas.push(textoQueSai(item, true).texto);
+  return [...new Set(formas.map((t) => t.trim()))];
+}
+
+// QUEM ESTÁ NO GRUPO, para o "@" do painel. Sai de quem escreveu nele: o
+// WhatsApp manda, em cada mensagem de grupo, o número (`sender_pn`), a
+// identidade nova (`sender_lid`) e o nome (`senderName`). A lista é do GRUPO
+// (o contato), e não da conversa: o mesmo grupo em dois telefones é a mesma
+// gente. Script 093; sem a tabela, desliga até reiniciar, com uma linha no log.
+let participantesDesligado = false;
+
+function anotarParticipante(contatoId, m) {
+  if (participantesDesligado || !contatoId || !m || m.fromMe) return;
+  const numero = String(m.sender_pn || '').split('@')[0].replace(/\D/g, '');
+  if (numero.length < 8) return;
+  const lid = String(m.sender_lid || (String(m.sender || '').includes('@lid') ? m.sender : '') || '').split('@')[0].replace(/\D/g, '') || null;
+  const nomeCru = String(m.senderName || '').trim();
+  const linha = { contato_id: contatoId, numero, visto_em: new Date().toISOString() };
+  if (lid) linha.lid = lid;
+  if (nomeCru && !/^\+?\d[\d\s()-]*$/.test(nomeCru)) linha.nome = nomeCru.slice(0, 80);
+  supabase.from('zorvin_participantes_do_grupo').upsert(linha, { onConflict: 'contato_id,numero' })
+    .then(({ error }) => {
+      if (!error) return;
+      if (semATabela(error) || semAColuna(error)) {
+        participantesDesligado = true;
+        console.warn('Participantes do grupo: a tabela não existe (script 093) — a lista do "@" fica parada.');
+      } else console.error('Participantes do grupo: não consegui anotar:', error.message);
+    }, () => {});
+}
+
+/** O "@<número>" de uma menção recebida vira "@Nome", quando o nome é
+ *  conhecido. Hoje o WhatsApp marca pela identidade nova (`@lid`): medido em
+ *  10/12, as 41 menções dos grupos vieram assim, com o texto dizendo
+ *  "@<lid>". Sem nome conhecido, fica como veio. */
+async function nomesNasMencoes(texto, m, contatoId) {
+  if (participantesDesligado || !texto || !contatoId) return texto;
+  const ctx = (m && m.content && typeof m.content === 'object' && m.content.contextInfo) || {};
+  const jids = ctx.mentionedJID || ctx.mentionedJid || [];
+  if (!Array.isArray(jids) || !jids.length) return texto;
+  const lids = []; const numeros = [];
+  for (const j of jids) {
+    const [d, dom] = String(j || '').split('@');
+    const dig = String(d || '').replace(/\D/g, '');
+    if (!dig) continue;
+    (dom === 'lid' ? lids : numeros).push(dig);
+  }
+  try {
+    const ors = [];
+    if (lids.length) ors.push(`lid.in.(${lids.join(',')})`);
+    if (numeros.length) ors.push(`numero.in.(${numeros.join(',')})`);
+    if (!ors.length) return texto;
+    const { data, error } = await supabase.from('zorvin_participantes_do_grupo')
+      .select('numero, lid, nome').eq('contato_id', contatoId).or(ors.join(','));
+    if (error) return texto;
+    let saida = texto;
+    for (const p of data || []) {
+      if (!p.nome) continue;
+      for (const dig of [p.lid, p.numero]) {
+        if (!dig) continue;
+        saida = saida.replace(new RegExp(`@${dig}(?!\\d)`, 'g'), '@' + p.nome);
+      }
+    }
+    return saida;
+  } catch (_) { return texto; }
+}
+
 /** O texto que o eco carrega — a mesma leitura do webhook, e com a legenda do
  *  anexo, que é o `texto` do item da fila de um anexo. */
 function textoDoEco(m) {
@@ -5198,7 +5364,7 @@ function textoDoEco(m) {
 function itemCasaComOEco(item, eco) {
   if (!item || ['reacao', 'edicao', 'exclusao'].includes(item.tipo)) return false;
   if ((item.tipo || 'texto') !== eco.tipo) return false;
-  if (String(item.texto || '').trim() !== eco.texto) return false;
+  if (!textosPossiveisDoItem(item).includes(eco.texto)) return false;
   const veio = new Date(eco.quando).getTime();
   if (!Number.isFinite(veio)) return false;
   return [item.enviando_em, item.criado_em, item.agendada_para].some((t) => {
@@ -5510,7 +5676,7 @@ async function processarFilaDeEnvio() {
       // Descobre para qual número enviar e por qual advogado (token/servidor).
       const { data: conv, error: erroConv } = await supabase
         .from('conversas')
-        .select('id, contato:contato_id (numero), advogado:advogado_id (token, servidor, numero, nome, ativo)')
+        .select('id, contato:contato_id (numero), advogado:advogado_id (token, servidor, numero, nome, ativo, departamento_id)')
         .eq('id', item.conversa_id)
         .maybeSingle();
 
@@ -5572,6 +5738,10 @@ async function processarFilaDeEnvio() {
       // o banco primeiro.
       const numeroDestino = numeroLimpo(conv.contato.numero);
 
+      // A ASSINATURA E AS MENÇÕES (10/12). Ver `textoQueSai`.
+      const assinar = await deveAssinar(item, conv);
+      const sai = textoQueSai(item, assinar);
+
       try {
         // Esta mensagem é um ANEXO (imagem/documento/áudio/vídeo) ou texto?
         const ehMidia = item.tipo && item.tipo !== 'texto' && item.midia_url;
@@ -5598,7 +5768,7 @@ async function processarFilaDeEnvio() {
           resposta = await fetchComTimeout(`${servidor}/message/edit`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'token': token },
-            body: JSON.stringify({ id: item.responder_id_uazapi, text: item.texto || '' })
+            body: JSON.stringify({ id: item.responder_id_uazapi, text: sai.texto })
           }, 30000);
         } else if (ehReacao) {
           // O número vai no formato de JID que a Uazapi documenta para esta
@@ -5622,7 +5792,7 @@ async function processarFilaDeEnvio() {
 
           // Chama /send/media com um "file" (URL pública ou base64).
           const enviarMidia = async (fileParam, via) => {
-            const corpoM = { number: numeroDestino, type: tipoUaz, file: fileParam, text: item.texto || '' };
+            const corpoM = { number: numeroDestino, type: tipoUaz, file: fileParam, text: sai.texto };
             if (item.midia_nome) corpoM.docName = item.midia_nome;
             if (item.responder_id_uazapi) corpoM.replyid = item.responder_id_uazapi;
             console.log(`Enviando mídia (${tipoUaz}) via ${via} para ${numeroDestino}.`);
@@ -5673,8 +5843,9 @@ async function processarFilaDeEnvio() {
           // Envia texto. Se é uma RESPOSTA, passa o replyid para citar.
           // O QUAZAR À NOITE (059) NÃO MARCA COMO LIDA: ninguém do escritório leu, e o
           // sinal de cliente esperando no aparelho tem de ficar (a régua do 021).
-          const corpo = { number: numeroDestino, text: item.texto, readchat: !(item.pelo_quazar || item.captacao_aluno_id) };
+          const corpo = { number: numeroDestino, text: sai.texto, readchat: !(item.pelo_quazar || item.captacao_aluno_id) };
           if (item.responder_id_uazapi) corpo.replyid = item.responder_id_uazapi;
+          if (sai.mencoes.length) corpo.mentions = sai.mencoes.join(',');
           resposta = await fetchComTimeout(`${servidor}/send/text`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'token': token },

@@ -194,7 +194,9 @@ const COLUNAS_DO_BANCO = {
                // A RESPOSTA DO QUAZAR À NOITE, VALENDO (script 059).
                "pelo_quazar",
                // A MENSAGEM QUE SAIU DO "SUGERIR RESPOSTA" (script 060).
-               "sugestao_quazar"],
+               "sugestao_quazar",
+               // QUEM A MENSAGEM MARCA NUM GRUPO (script 093).
+               "mencoes"],
   // A etiqueta pendurada numa conversa. A ponte passou a escrever aqui quando
   // a etiqueta virou coisa do CONTATO — e não da caixa em que ele falou.
   conversa_tags: ["id", "conversa_id", "tag_id"],
