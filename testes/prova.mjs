@@ -13488,6 +13488,39 @@ console.log("\n76. A resposta do cliente ao aviso de audiência");
     await t.parar();
   }
 
+  // ---- 77a-bis. os botões do modelo entram na conversa (10/12) ----
+  //
+  // Os nomes são os MEDIDOS no evento cru (só os nomes): o `TemplateMessage`
+  // com `hydratedTemplate.hydratedButtons[].HydratedButton.QuickReplyButton`,
+  // e o `NativeFlowMessage` com `buttons[].buttonParamsJSON`. Textos inventados.
+  {
+    const t = await subirTudo();
+    await postar(t, corpoDaUazapi({ messageid: "MOD-1", id: "MOD-1", messageType: "TemplateMessage", type: "text",
+      text: "A aula começa às 16h.",
+      content: { Format: null, templateID: "1", hydratedTemplate: { templateID: "1", Title: { HydratedTitleText: "" },
+        hydratedContentText: "A aula começa às 16h.",
+        hydratedButtons: [
+          { index: 0, HydratedButton: { QuickReplyButton: { displayText: "Vou estar", ID: "a" } } },
+          { index: 1, HydratedButton: { QuickReplyButton: { displayText: "Não poderei", ID: "b" } } },
+          { index: 2, HydratedButton: { URLButton: { displayText: "Abrir a aula", URL: "https://exemplo.com/aula" } } },
+        ] } } }));
+    await postar(t, corpoDaUazapi({ messageid: "NAT-1", id: "NAT-1", messageType: "NativeFlowMessage", type: "text",
+      text: "Escolha uma opção.",
+      content: { body: { text: "Escolha uma opção." }, InteractiveMessage: { NativeFlowMessage: { buttons: [
+        { name: "cta_url", buttonParamsJSON: JSON.stringify({ display_text: "Ver o site", url: "https://exemplo.com" }) },
+        { name: "quick_reply", buttonParamsJSON: JSON.stringify({ display_text: "Falar com alguém", id: "x" }) },
+        { name: "quebrado", buttonParamsJSON: "{nao e json" },
+      ] } } } }));
+    await esperarAte(() => (t.sb.dados.mensagens || []).length >= 2);
+    ok("o modelo entra com o texto e os botões embaixo",
+       daMensagem(t, "MOD-1")?.texto === "A aula começa às 16h.\n\nOpções: “Vou estar” · “Não poderei” · “Abrir a aula” (https://exemplo.com/aula)",
+       JSON.stringify(daMensagem(t, "MOD-1")?.texto));
+    ok("a mensagem interativa entra com os botões, e o botão quebrado não derruba nada",
+       daMensagem(t, "NAT-1")?.texto === "Escolha uma opção.\n\nOpções: “Ver o site” (https://exemplo.com) · “Falar com alguém”",
+       JSON.stringify(daMensagem(t, "NAT-1")?.texto));
+    await t.parar();
+  }
+
   // ---- 77b. o eco que chega depois do prazo confirma o envio ----
   //
   // É o caso medido seis vezes: o nosso prazo estoura, o item vira erro, e o

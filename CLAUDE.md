@@ -7874,6 +7874,22 @@ evento cru (e `m.text` vazio nas 27):
 - **Os três deixam de ser "tipo desconhecido"** (`button`, `template`,
   `invite`) — o alerta de 800 caracteres a cada um seria ruído.
 
+### Os botões dos modelos (10/12)
+
+Relato do Rodrigo, com a foto de uma conversa: uma empresa mandou avisos com
+botões, e no Zorvin só o texto aparecia. **Medido no evento cru (só os nomes
+dos campos):** eram `TemplateMessage`, com os botões em
+`content.hydratedTemplate.hydratedButtons[].HydratedButton.QuickReplyButton.displayText`
+(e, numa mensagem de 26/11, `NativeFlowMessage`, com
+`content.InteractiveMessage.NativeFlowMessage.buttons[].buttonParamsJSON`).
+`textoDoModelo` lia o corpo e ignorava os botões.
+
+Hoje `botoesDoModelo` lê os dois formatos, e a bolha leva a linha de sempre
+(`comAsOpcoes`): `Opções: “Vou estar” · “Não poderei”`. O botão de link e o
+de ligar levam o endereço ou o número entre parênteses: aqui ninguém toca
+neles, e sem isso quem atende não saberia para onde o botão levava. O
+`buttonParamsJSON` quebrado é ignorado. Prova: seção 77, cena 77a-bis.
+
 ### O eco do envio que "falhou"
 
 O eco (`wasSentByApi`) era ignorado sem pergunta: o envio grava a linha com o id
