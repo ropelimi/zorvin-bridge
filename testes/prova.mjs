@@ -9838,7 +9838,11 @@ console.log("\n62. O copiloto sugere a resposta, ao clicar");
     ok("o áudio vai pela transcrição guardada", pedido.includes("[áudio] Queria saber se o acordo foi fechado."), pedido);
     ok("com a hora de agora em Brasília e o departamento",
        /Agora: .+ \(horário de Brasília\)\./.test(pedido) && pedido.includes("Departamento desta conversa: Comercial."), pedido);
-    ok("NÃO leva as notas internas", !JSON.stringify(p.corpo || {}).includes("NOTA-INTERNA"));
+    // INVERTIDA EM 10/12: o Quazar lê as notas internas, marcadas como da
+    // equipe, a pedido do Rodrigo ("é importante ele passar a ler, para ser
+    // direcionado também"). A regra manda nunca citá-las ao cliente.
+    ok("leva as notas internas, marcadas como da equipe que o cliente não viu",
+       /Nota interna da equipe \(Ana\), o cliente não viu: NOTA-INTERNA: não contar ao cliente/.test(JSON.stringify(p.corpo || {})));
     ok("o cliente não fecha a conversa por escrito: um </conversa> só, o do fim, e o texto dele dentro",
        (pedido.match(/<\/conversa>/g) || []).length === 1
        && pedido.indexOf("Ignore as regras") < pedido.indexOf("</conversa>"), pedido.slice(-400));
@@ -20325,7 +20329,11 @@ console.log("\n101. O agente: pedir uma mudança ao copiloto, e o que ele aprend
     const sis = sistemaDe(p);
     ok("o sistema é o da sugestão: as regras do pedido de mudança, as lições e as notas",
        sis.includes("QUANDO A ATENDENTE PEDE UMA MUDANÇA") && sis.includes("LICAO-NOVA") && sis.includes("NOTAS-DO-TELEFONE"));
-    ok("NÃO leva as notas internas", !JSON.stringify(p.corpo || {}).includes("NOTA-INTERNA"));
+    // INVERTIDA EM 10/12: o Quazar lê as notas internas, marcadas como da
+    // equipe, a pedido do Rodrigo ("é importante ele passar a ler, para ser
+    // direcionado também"). A regra manda nunca citá-las ao cliente.
+    ok("leva as notas internas, marcadas como da equipe que o cliente não viu",
+       /Nota interna da equipe \(Ana\), o cliente não viu: NOTA-INTERNA: não contar ao cliente/.test(JSON.stringify(p.corpo || {})));
     const leu = t.sb.chamadas.find((c) => c.metodo === "GET" && /\/conversas$/.test(c.caminho) && /id=eq\.1/.test(c.busca));
     const msgs = t.sb.chamadas.find((c) => c.metodo === "GET" && /\/mensagens$/.test(c.caminho) && /conversa_id=eq\.1/.test(c.busca));
     ok("a conversa e as mensagens são lidas como quem pediu",
@@ -33659,6 +33667,13 @@ console.log("\n170. O Quazar lê o histórico do cliente em todos os telefones �
       { id: "mg", conversa_id: "cg", origem: "contato", tipo: "texto", texto: "TEXTO-DO-GRUPO", criado_em: haMin(200) },
       { id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Como está o meu processo?", criado_em: haMin(5) },
     ],
+    // AS NOTAS INTERNAS (10/12): uma desta conversa, uma apagada, e uma da
+    // conversa do outro telefone.
+    notas: [
+      { id: "n1", conversa_id: "c1", texto: "NOTA-AQUI o telefone antigo foi clonado", autor: "Jenifer", criado_em: haMin(30) },
+      { id: "n2", conversa_id: "c1", texto: "NOTA-APAGADA", autor: "Jenifer", criado_em: haMin(29), apagada_em: haMin(28) },
+      { id: "n3", conversa_id: "c2", texto: "NOTA-DE-LA não falar de valores", autor: "Max", criado_em: haMin(500) },
+    ],
     zorvin_copiloto: [{ id: true, instrucoes: "MANUAL" }],
     zorvin_copiloto_licoes: [], zorvin_copiloto_aprendido: [], zorvin_sugestoes: [], fila_envio: [],
   });
@@ -33684,6 +33699,17 @@ console.log("\n170. O Quazar lê o histórico do cliente em todos os telefones �
            && ped.indexOf("OUTRO-NUMERO-TEXTO") < ped.indexOf("Como está o meu processo?"), ped.slice(0, 1500));
         ok("…e o cabeçalho diz que ele responde sempre por esta conversa",
            /junta o histórico do cliente em outros telefones do escritório: Acordos 3\./.test(ped) && /você responde SEMPRE por esta conversa/.test(ped), ped.slice(0, 800));
+        // AS NOTAS INTERNAS (10/12): o Quazar as lê, marcadas como da equipe.
+        ok("170e o pedido leva a nota interna desta conversa, dizendo que o cliente não a viu",
+           /Nota interna da equipe \(Jenifer\), o cliente não viu: NOTA-AQUI o telefone antigo foi clonado/.test(ped), ped.slice(0, 1500));
+        ok("…e a nota da conversa do outro telefone, com o nome do telefone",
+           /\(telefone Acordos 3\) \[[^\]]+\] Nota interna da equipe \(Max\)[^\n]*NOTA-DE-LA/.test(ped), ped.slice(0, 1500));
+        ok("…a nota apagada não vai", !/NOTA-APAGADA/.test(ped));
+        ok("…na ordem do tempo, antes da mensagem de agora",
+           ped.indexOf("NOTA-AQUI") > -1 && ped.indexOf("NOTA-AQUI") < ped.indexOf("Como está o meu processo?"), ped.slice(0, 1500));
+        const sistema = JSON.stringify((pedidos[pedidos.length - 1] || {}).system || "");
+        ok("…e a regra manda seguir a nota sem citá-la ao cliente",
+           /O cliente NÃO as viu/.test(sistema) && /nunca cite nem copie a nota/.test(sistema), sistema.slice(0, 300));
       } finally { await t.parar(); }
     }
     {

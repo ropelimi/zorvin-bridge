@@ -3587,9 +3587,11 @@ também lê as conversas sozinho, no servidor, e guarda notas do que aprendeu**
   para o **cache**, sem nada que mude por hora ou por pessoa; e, à parte, a
   hora de Brasília, o departamento, se é grupo e a conversa na ordem em que
   aconteceu;
-- **as notas internas NÃO vão.** Elas guiariam melhor a resposta, mas são o
+- ~~**as notas internas NÃO vão.** Elas guiariam melhor a resposta, mas são o
   que a equipe escreve para não chegar ao cliente, e uma sugestão que as
-  citasse estaria a um Enter de vazá-las;
+  citasse estaria a um Enter de vazá-las;~~ **Vão desde 10/12, a pedido do
+  Rodrigo**, com a regra de nunca citá-las: ver "O Quazar lê as notas internas
+  (10/12)";
 - os áudios vão pela **transcrição guardada** (015) — o copiloto não
   transcreve nada;
 - **o cliente não fecha a conversa por escrito**: quem escreve `</conversa>`
@@ -6270,6 +6272,33 @@ conversa aberta.
 
 Prova: seção 170 (o outro telefone, o outro número da ficha, sem o grupo, a
 ordem do tempo, o cabeçalho, sem a ficha, sem outra conversa, e a falha).
+
+### O Quazar lê as notas internas (10/12)
+
+Pedido do Rodrigo, com a foto de uma conversa em que a nota dizia que o
+telefone do cliente foi clonado: *"O Quazar entende as notas internas? É
+importante ele passar a ler, para ser direcionado também."* Até aqui ele não
+lia: as notas ficavam de fora de propósito (o copiloto de 13/10), por serem o
+que a equipe escreve para NÃO chegar ao cliente. Só o resumo e o funil as
+liam.
+
+- **Vale em tudo o que passa por `lerParaOCopiloto`**: o "Sugerir resposta",
+  o "Pedir uma mudança", o "Melhorar o texto", o Quazar à noite, o de dia e o
+  que responde quem espera;
+- **as notas desta conversa** (`notasParaOCopiloto`, as 80 mais recentes, lidas
+  como quem pediu) e **as das outras conversas do cliente** (os outros
+  telefones, com "(telefone …)" na frente) entram na linha do tempo, na ordem,
+  cada uma como "Nota interna da equipe (Nome), o cliente não viu: …" (a linha
+  do resumo, `linhaDaNotaParaOResumo`). **A apagada não vai**;
+- **a regra** (em A CONVERSA INTEIRA, nas quatro regras): seguir o que a nota
+  diz para se orientar, nunca citar nem copiar a nota, não dizer ao cliente que
+  existe uma anotação, não repetir senha, CPF ou dado que esteja nela, e, se a
+  nota diz para não falar de algo, não falar;
+- **a leitura que falha não segura a resposta**: uma linha no log, e ela sai
+  sem as notas.
+
+Prova: seção 170, cena 170e (a nota desta conversa e a do outro telefone no
+pedido, a apagada de fora, a ordem e a regra). A ponte de antes reprova 4.
 
 ### O "Sugerir resposta": só a mensagem, e com o caso do cliente (25/11)
 
