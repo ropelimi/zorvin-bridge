@@ -5193,7 +5193,7 @@ function tirarEcoDoQueEstaSaindo(itemId) {
 //  conversas do departamento Acordos, a mensagem que a equipe manda pelo
 //  Zorvin sai com o nome de quem escreveu na primeira linha:
 //
-//      Rodrigo Sousa:
+//      *Rodrigo Sousa:*      (em negrito no WhatsApp)
 //      Oi, tudo bem?
 //
 //  E, só nos grupos, dá para marcar alguém com "@", como no WhatsApp.
@@ -5270,7 +5270,9 @@ function textoQueSai(item, assinar) {
   }
   if (assinar) {
     const nome = String(item.enviado_por).trim();
-    texto = texto.trim() ? `${nome}:\n${texto}` : nome;
+    // EM NEGRITO (10/12, pedido do Rodrigo): no WhatsApp, o texto entre
+    // asteriscos sai em negrito.
+    texto = texto.trim() ? `*${nome}:*\n${texto}` : `*${nome}*`;
   }
   return { texto, mencoes };
 }

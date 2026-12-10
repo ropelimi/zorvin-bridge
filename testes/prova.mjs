@@ -34435,16 +34435,16 @@ console.log("\n175. A assinatura e as menções (093)");
   for (let i = 0; i < 40 && sairam().length < 6; i++) await espera(250);
   const de = (re) => sairam().find((c) => re.test(JSON.stringify(c.corpo)));
   const g = de(/tudo bem/);
-  ok("175a no grupo, a mensagem sai assinada, com a menção em número", g && g.corpo.text === "Rodrigo Sousa:\nOi @5511988887777, tudo bem? @Eduarda", JSON.stringify(g && g.corpo));
+  ok("175a no grupo, a mensagem sai assinada (em negrito), com a menção em número", g && g.corpo.text === "*Rodrigo Sousa:*\nOi @5511988887777, tudo bem? @Eduarda", JSON.stringify(g && g.corpo));
   ok("e o número marcado vai em `mentions`, só quem está no texto", g && g.corpo.mentions === "5511988887777", JSON.stringify(g && g.corpo));
   const com = de(/MSG-COMERCIAL/);
   ok("175b fora do grupo, num departamento que não assina, sai como foi escrita", com && com.corpo.text === "MSG-COMERCIAL" && !com.corpo.mentions, JSON.stringify(com && com.corpo));
   const ac = de(/MSG-ACORDOS/);
-  ok("175c no Acordos, toda conversa assina", ac && ac.corpo.text === "Rodrigo Sousa:\nMSG-ACORDOS", JSON.stringify(ac && ac.corpo));
+  ok("175c no Acordos, toda conversa assina", ac && ac.corpo.text === "*Rodrigo Sousa:*\nMSG-ACORDOS", JSON.stringify(ac && ac.corpo));
   const qz = de(/MSG-QUAZAR/);
   ok("175d o Quazar não assina", qz && qz.corpo.text === "MSG-QUAZAR", JSON.stringify(qz && qz.corpo));
   const doc = sairam().find((c) => /send\/media/.test(c.caminho));
-  ok("175e o anexo sem legenda ganha o nome sozinho", doc && doc.corpo.text === "Rodrigo Sousa", JSON.stringify(doc && doc.corpo));
+  ok("175e o anexo sem legenda ganha o nome sozinho", doc && doc.corpo.text === "*Rodrigo Sousa*", JSON.stringify(doc && doc.corpo));
   const sa = de(/MSG-SEM-AUTOR/);
   ok("175f a mensagem sem autor do painel não assina", sa && sa.corpo.text === "MSG-SEM-AUTOR", JSON.stringify(sa && sa.corpo));
   const linha1 = t.sb.dados.fila_envio.find((f) => f.id === 1);
@@ -34480,7 +34480,7 @@ console.log("\n175. A assinatura e as menções (093)");
   const s2 = () => t2.uaz.recebidas.filter((c) => /\/send\//.test(c.caminho));
   for (let i = 0; i < 30 && s2().length < 2; i++) await espera(250);
   const a2 = s2().find((c) => /GRUPO-SEM/.test(c.corpo.text)); const b2 = s2().find((c) => /PESSOA-SEM/.test(c.corpo.text));
-  ok("175i sem o 093, o grupo assina e o resto sai como sempre", a2 && a2.corpo.text === "Rodrigo Sousa:\nGRUPO-SEM-093" && b2 && b2.corpo.text === "PESSOA-SEM-093",
+  ok("175i sem o 093, o grupo assina e o resto sai como sempre", a2 && a2.corpo.text === "*Rodrigo Sousa:*\nGRUPO-SEM-093" && b2 && b2.corpo.text === "PESSOA-SEM-093",
      JSON.stringify(s2().map((c) => c.corpo)));
   await t2.parar();
 }
