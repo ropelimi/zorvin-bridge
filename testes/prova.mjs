@@ -145,6 +145,9 @@ async function subirTudo(env = {}, { tabelas = {}, vantoro = null, quebrar, semC
            // encurta.
            QUAZAR_RESPONDE_PRIMEIRA_MS: "3600000",
            QUAZAR_RESPONDE_INTERVALO_MS: "3600000",
+           // O FOLLOW-UP DO SUBSÍDIO (091): a seção 172 encurta.
+           QUAZAR_SUBSIDIO_PRIMEIRA_MS: "3600000",
+           QUAZAR_SUBSIDIO_INTERVALO_MS: "3600000",
            // A COMPARAÇÃO DOS MODELOS (089): um segundo pedido à IA a cada
            // resposta de quem espera, e as seções contam os pedidos. A seção
            // 171 liga.
@@ -33784,6 +33787,417 @@ console.log("\n171. A comparação dos modelos (089)");
     ok("171d sem a tabela, a resposta sai e o log diz qual script falta", (t.sb.dados.fila_envio || []).length === 1
        && /089-a-comparacao-dos-modelos\.sql/.test(t.registro.join("")), t.registro.join("").slice(-300));
     await t.parar(); await claude.parar();
+  }
+}
+
+console.log("\n172. O follow-up do Quazar para o subsídio (091)");
+{
+  async function subirClaude(resposta) {
+    const pedidos = [];
+    const srv = http.createServer(async (req, res) => {
+      let corpo = "";
+      for await (const p of req) corpo += p;
+      let json = null;
+      try { json = JSON.parse(corpo); } catch (_) { /* fica nulo */ }
+      pedidos.push(json);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: "msg", type: "message", role: "assistant", model: json && json.model,
+        content: [{ type: "text", text: JSON.stringify(resposta) }], stop_reason: "end_turn", usage: { input_tokens: 1000, output_tokens: 100 } }));
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${srv.address().port}`, pedidos, parar: () => new Promise((r) => srv.close(r)) };
+  }
+  const P1 = "0001111-11.2025.8.05.0001";
+  const CASO_COM = { ok: true, cliente: { id: 88, nome: "MARIA DA PROVA" },
+    processos: [{ id: 1, numero: P1, tipo_acao: "Revisional", reu: "Banco X", status: "ATIVO", andamentos: [{ data: "2026-11-20", titulo: "Juntada de petição" }] }],
+    intimacoes: [],
+    tarefas: [{ situacao: "pendente", origem: "Vantoro", titulo: "SUBSÍDIO - EXTRATO BANCÁRIO-DE-PROVA", processo: P1, subsidio: true,
+                descricao: "Solicitar ao cliente o extrato bancário de março, em nome dele.", determinacao: null }],
+    cortou: { processos: false, tarefas: false } };
+  const CASO_SEM = { ...CASO_COM, tarefas: [{ situacao: "pendente", origem: "Vantoro", titulo: "Conferir cálculo", processo: P1 }] };
+  async function subirVantoro(caso) {
+    const pedidos = [];
+    const srv = http.createServer(async (req, res) => {
+      for await (const _ of req) { /* corpo */ }
+      pedidos.push(req.url);
+      const json = (st, c) => { res.writeHead(st, { "Content-Type": "application/json" }); res.end(JSON.stringify(c)); };
+      if (/\/clientes\/88\/contexto$/.test(req.url)) return json(200, caso);
+      if (/\/clientes\/buscar\?/.test(req.url)) return json(200, { ok: true, clientes: [] });
+      json(404, { ok: false });
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${srv.address().port}`, pedidos, parar: () => new Promise((r) => srv.close(r)) };
+  }
+  const AGORA = Date.now();
+  const haHoras = (h) => new Date(AGORA - h * 3600e3).toISOString();
+  const esperaAte = async (f, ms = 9000) => { const fim = Date.now() + ms; while (!f() && Date.now() < fim) await espera(60); return f(); };
+  const pedidoDe = (p) => String((p && p.messages && p.messages[0] && p.messages[0].content) || "");
+  const sistemaDe = (p) => ((p && p.system) || []).map((b) => b.text || "").join("\n");
+  const BOA = { responder: true, mensagem: "MENSAGEM-DO-SUBSIDIO Boa tarde! Para o seu processo seguir, preciso do extrato.", resumo: "pedi o extrato", motivo: "" };
+  const registros = (t) => t.sb.dados.zorvin_quazar_subsidio || [];
+  async function rodada({ caso = CASO_COM, item = {}, resposta = BOA, extraEnv = {}, mensagens = null, perguntas = [], itens = null } = {}) {
+    const claude = await subirClaude(resposta);
+    const van = await subirVantoro(caso);
+    const ITEM = { contato_id: "k1", conversa_id: "c1", advogado_id: TELEFONE.id, ultima_cliente: haHoras(40), ultima_nossa: haHoras(13),
+                   tentativas: 0, acao: "escrever", ...item };
+    const t = await subirTudo({ ANTHROPIC_API_KEY: "sk-ant-de-mentira", ANTHROPIC_API_URL: claude.url, COPILOTO_MODELO: "",
+      VANTORO_API_URL: van.url, VANTORO_API_TOKEN: "tok-vantoro",
+      QUAZAR_SUBSIDIO_PRIMEIRA_MS: "200", QUAZAR_SUBSIDIO_INTERVALO_MS: "400", ...extraEnv }, {
+      tabelas: {
+        contatos: [{ id: "k1", numero: "5571988881149", nome: "Maria", vantoro_cliente_id: 88 },
+                   { id: "k2", numero: "5571988882249", nome: "Joana", vantoro_cliente_id: 88 }],
+        conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", situacao: "finalizado" },
+                    { id: "c2", advogado_id: TELEFONE.id, contato_id: "k2", situacao: "finalizado" }],
+        mensagens: mensagens || [
+          { id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Oi", criado_em: haHoras(40) },
+          { id: "m2", conversa_id: "c1", origem: "advogado", tipo: "texto", texto: "Olá, tudo bem?", criado_em: haHoras(13), enviado_por: "Ana" }],
+        zorvin_copiloto: [{ id: true, instrucoes: "MANUAL", nome_do_escritorio: "Escritório de Prova" }],
+        fila_envio: [], notas: [], zorvin_quazar_subsidio: [],
+      },
+      rpcs: {
+        zorvin_quazar_subsidio_pendentes: (json, dados) => {
+          perguntas.push(json);
+          const lista = itens ? itens.map((x) => ({ ...ITEM, ...x })) : [ITEM];
+          return { corpo: lista.filter((x) => !(dados.zorvin_quazar_subsidio || []).some((q) => q.contato_id === x.contato_id)) };
+        },
+        zorvin_quazar_subsidio_confirmar: () => ({ corpo: { saiu: 0, nao_saiu: 0, presas: 0 } }),
+      },
+    });
+    return { t, claude, van, perguntas, parar: async () => { await t.parar(); await claude.parar(); await van.parar(); } };
+  }
+
+  // ---- 172a. a primeira mensagem: lê a tarefa, persuade, vai pela fila marcada ----
+  {
+    const perguntas = [];
+    const r = await rodada({ perguntas });
+    const { t, claude } = r;
+    await esperaAte(() => registros(t).some((q) => q.status === "na_fila"));
+    const fila = t.sb.dados.fila_envio || [];
+    const q = registros(t)[0] || {};
+    ok("172a a mensagem vai para a fila", fila.length === 1 && /MENSAGEM-DO-SUBSIDIO/.test(fila[0].texto || ""), JSON.stringify(fila));
+    ok("marcada como do Quazar e do follow-up do subsídio", fila[0] && fila[0].pelo_quazar === true && fila[0].quazar_subsidio === true
+       && fila[0].enviado_por === "Quazar", JSON.stringify(fila[0] || {}));
+    ok("o registro fica na fila, com o item", q.status === "na_fila" && q.fila_id && fila[0] && q.fila_id === fila[0].id, JSON.stringify(q));
+    ok("e diz o que ele leu do caso, sem o texto", /Leu o caso no Vantoro/.test(q.contexto || "") && /subsídio/.test(q.contexto || ""), q.contexto);
+    const p = claude.pedidos[0];
+    ok("o pedido leva a tarefa de subsídio", /EXTRATO BANCÁRIO-DE-PROVA/.test(pedidoDe(p)) && /extrato bancário de março/.test(pedidoDe(p)));
+    ok("e diz que é a primeira vez", /PRIMEIRA vez/.test(pedidoDe(p)));
+    const sis = sistemaDe(p);
+    ok("as regras mandam entender o pedido e convencer de um jeito humano",
+       /ENTENDA O PEDIDO ANTES DE ESCREVER/.test(sis) && /VANTAGEM/.test(sis) && /humano/i.test(sis) && /não peça de novo/.test(sis));
+    ok("e proíbem prometer prazo e pedir o código", /Não promete prazo/.test(sis) && /código de confirmação/.test(sis));
+    ok("a lista é perguntada com a régua (12 horas, até 3, 6 por hora, 40 por dia)", perguntas[0] && perguntas[0].p_horas === 12
+       && perguntas[0].p_maximo === 3 && perguntas[0].p_por_hora === 6 && perguntas[0].p_por_dia === 40, JSON.stringify(perguntas[0] || {}));
+    ok("e proíbem link e frase pronta (o que leva a denúncia e bloqueio)", /Não manda link nenhum/.test(sis) && /Não repete frases prontas/.test(sis));
+    ok("o log não leva a mensagem", !/MENSAGEM-DO-SUBSIDIO/.test(t.registro.join("")));
+    await r.parar();
+  }
+
+  // ---- 172b. o lembrete diz qual é, e o último avisa ----
+  {
+    const r = await rodada({ item: { tentativas: 2 } });
+    await esperaAte(() => r.claude.pedidos.length >= 1);
+    ok("172b o lembrete diz qual é, e que é o último", /lembrete 2 de 2 \(o último\)/.test(pedidoDe(r.claude.pedidos[0])), pedidoDe(r.claude.pedidos[0]).slice(0, 400));
+    await r.parar();
+  }
+
+  // ---- 172c. sem tarefa de subsídio no caso, nada sai (e a IA nem é chamada) ----
+  {
+    const r = await rodada({ caso: CASO_SEM });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "calada"));
+    ok("172c sem subsídio no caso, fica calado", registros(r.t).some((q) => q.status === "calada" && /não há tarefa de subsídio/.test(q.motivo || "")),
+       JSON.stringify(registros(r.t)));
+    ok("e a IA não é chamada, nem a fila recebe nada", !r.claude.pedidos.length && !(r.t.sb.dados.fila_envio || []).length);
+    await r.parar();
+  }
+
+  // ---- 172d. a IA que vê que o cliente já mandou tudo fica calada ----
+  {
+    const r = await rodada({ resposta: { responder: false, mensagem: "", resumo: "", motivo: "O cliente já mandou o extrato." } });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "calada"));
+    ok("172d responder = false: calada, com o porquê", registros(r.t).some((q) => q.status === "calada" && /já mandou/.test(q.motivo || ""))
+       && !(r.t.sb.dados.fila_envio || []).length);
+    await r.parar();
+  }
+
+  // ---- 172e. o cliente escreveu enquanto o Quazar pensava: nada sai ----
+  {
+    const r = await rodada({ item: { ultima_cliente: haHoras(50) } });
+    await esperaAte(() => r.claude.pedidos.length >= 1);
+    await espera(900);
+    ok("172e o cliente que escreveu depois da lista segura a mensagem", !(r.t.sb.dados.fila_envio || []).length
+       && !registros(r.t).some((q) => ["na_fila", "pensando"].includes(q.status)), JSON.stringify(registros(r.t)));
+    await r.parar();
+  }
+
+  // ---- 172f. depois das três sem resposta: a nota, uma vez ----
+  {
+    const r = await rodada({ item: { tentativas: 3, acao: "parar" } });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "parou"));
+    const notas = r.t.sb.dados.notas || [];
+    ok("172f parou: uma nota do Quazar para a equipe", notas.length === 1 && notas[0].autor === "Quazar" && /não respondeu/.test(notas[0].texto || "")
+       && !notas[0].autor_id, JSON.stringify(notas));
+    ok("e o registro diz que parou, sem mensagem nem IA", registros(r.t).some((q) => q.status === "parou")
+       && !(r.t.sb.dados.fila_envio || []).length && !r.claude.pedidos.length);
+    await r.parar();
+  }
+
+  // ---- 172g. desligado, e sem o Vantoro ----
+  {
+    const perguntas = [];
+    const r = await rodada({ extraEnv: { QUAZAR_SUBSIDIO: "desligado" }, perguntas });
+    await espera(1200);
+    ok("172g desligado, nada é perguntado", !perguntas.length && !r.claude.pedidos.length);
+    await r.parar();
+  }
+  {
+    const perguntas = [];
+    const r = await rodada({ extraEnv: { VANTORO_API_URL: "" }, perguntas });
+    await espera(1200);
+    ok("sem o Vantoro (outra instalação), nada é perguntado", !perguntas.length);
+    await r.parar();
+  }
+
+  // ---- 172i. uma por vez por telefone, com espaço sorteado ----
+  {
+    const r = await rodada({ extraEnv: { QUAZAR_SUBSIDIO_ESPACO_MS: "" },
+      itens: [{ contato_id: "k1", conversa_id: "c1" }, { contato_id: "k2", conversa_id: "c2" }] });
+    await esperaAte(() => (r.t.sb.dados.fila_envio || []).length >= 1);
+    await espera(2500);
+    ok("172i dois clientes do mesmo telefone: só uma mensagem sai agora (a outra espera o espaço sorteado)",
+       (r.t.sb.dados.fila_envio || []).length === 1, String((r.t.sb.dados.fila_envio || []).length));
+    await r.parar();
+  }
+  {
+    const r = await rodada({ extraEnv: { QUAZAR_SUBSIDIO_ESPACO_MS: "0" },
+      itens: [{ contato_id: "k1", conversa_id: "c1" }, { contato_id: "k2", conversa_id: "c2" }] });
+    await esperaAte(() => (r.t.sb.dados.fila_envio || []).length >= 2);
+    ok("e com o espaço zerado, as duas saem", (r.t.sb.dados.fila_envio || []).length === 2, String((r.t.sb.dados.fila_envio || []).length));
+    await r.parar();
+  }
+
+  // ---- 172h. a marca vai da fila para a mensagem ----
+  {
+    const fonte = fs.readFileSync(new URL("../index.js", import.meta.url), "utf8");
+    ok("172h gravarEnviadaNoHistorico copia a marca do follow-up", /if \(item\.quazar_subsidio\) extras\.quazar_subsidio = true;/.test(fonte));
+  }
+}
+
+// ============================================================
+//  173. O 091 NUM POSTGRES DE VERDADE: quem o Quazar procura para o subsídio
+//  (a régua do horário, de quem já conversou, de quem pediu para parar, dos
+//  tetos por hora e por dia, da linha caída), a confirmação e as mensagens da
+//  equipe com o follow-up. `p_agora` fixa a hora (uma quarta, 10h de Brasília).
+// ============================================================
+{
+  console.log("\n173. O follow-up do subsídio (091), num Postgres de verdade");
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 091 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const fs = await import("node:fs");
+    const S091 = fs.readFileSync(new URL("../sql/automaticos/091-o-follow-up-do-subsidio.sql", import.meta.url), "utf8");
+    const BASICO = `
+create schema if not exists auth;
+create or replace function auth.uid() returns uuid language sql stable as $f$
+  select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $f$;
+grant usage on schema public, auth to anon, authenticated, service_role;
+create table usuarios (id uuid primary key, nome text not null default '');
+create table advogados (id uuid primary key, nome text, numero text, departamento_id bigint, ativo boolean default true);
+create table contatos (id uuid primary key default gen_random_uuid(), numero text unique, nome text, vantoro_cliente_id bigint);
+create table conversas (id uuid primary key default gen_random_uuid(), advogado_id uuid references advogados(id),
+  contato_id uuid references contatos(id), ultima_atividade timestamptz default now(), arquivada boolean not null default false);
+create table mensagens (id uuid primary key default gen_random_uuid(), conversa_id uuid references conversas(id),
+  origem text not null, tipo text not null default 'texto', texto text, id_uazapi text, enviado_por text, enviado_por_id uuid,
+  apagada boolean default false, criado_em timestamptz not null default now(), automatica boolean not null default false);
+create table fila_envio (id uuid primary key default gen_random_uuid(), conversa_id uuid references conversas(id), texto text,
+  status text not null default 'pendente', erro_detalhe text, criado_em timestamptz not null default now());
+create table zorvin_respostas_automaticas (id_uazapi text);
+`;
+    const RESTO = `
+alter table mensagens add column pelo_quazar boolean not null default false;
+create table tags (id bigint primary key, nome text, automatica text);
+create table conversa_tags (conversa_id uuid references conversas(id), tag_id bigint references tags(id));
+create table zorvin_quazar_responde (departamento_id bigint primary key, ligado boolean not null default false);
+create table zorvin_feriados (dia date primary key, nome text);
+create table prova_caidas (advogado_id uuid primary key);
+create or replace function zorvin_linha_caida_desde(p_advogado uuid) returns timestamptz language sql stable as $f$
+  select case when exists (select 1 from prova_caidas where advogado_id = p_advogado) then now() end $f$;
+`;
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    async function bancoNovo() {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const cl = new pg.Client({ connectionString: u.toString(), ssl: false }); await cl.connect(); clientes.push(cl);
+      return cl;
+    }
+    const aplicar = async (cl, sql) => { const r = await cl.query(sql); return (Array.isArray(r) ? r[r.length - 1] : r).rows; };
+    const guardado = async (fn) => { try { return await fn(); } catch (e) { return { erro: e.message, codigo: e.code }; } };
+    const lista = (l) => (Array.isArray(l) ? l : []);
+    const defeito = (l) => lista(l).some((x) => x.resposta === "false" || /^NÃO/.test(String(x.resposta)));
+    // Quarta, 09/12/2026, 10h de Brasília.
+    const AGORA = new Date("2026-12-09T13:00:00Z");
+    const ha = (h) => new Date(AGORA.getTime() - h * 3600e3).toISOString();
+    const TEL = "00000000-0000-0000-0000-00000000f001", TEL2 = "00000000-0000-0000-0000-00000000f002",
+          TEL3 = "00000000-0000-0000-0000-00000000f003", TEL4 = "00000000-0000-0000-0000-00000000f004";
+    let n = 0;
+    // UM CLIENTE: o contato, a conversa (com a etiqueta do subsídio, ou não) e as mensagens [origem, horas atrás, extra].
+    async function cliente(c, { tel = TEL, etiqueta = true, msgs = [] } = {}) {
+      n += 1;
+      const k = (await c.query("insert into contatos (numero, nome) values ($1, $2) returning id", [`55719${String(n).padStart(8, "0")}`, `C${n}`])).rows[0].id;
+      const cv = (await c.query("insert into conversas (advogado_id, contato_id) values ($1, $2) returning id", [tel, k])).rows[0].id;
+      if (etiqueta) await c.query("insert into conversa_tags values ($1, 1)", [cv]);
+      for (const [origem, h, extra = {}] of msgs) {
+        await c.query(`insert into mensagens (conversa_id, origem, texto, criado_em, automatica, pelo_quazar, enviado_por)
+                       values ($1, $2, $3, $4, $5, $6, $7)`,
+          [cv, origem, extra.texto || "oi", ha(h), !!extra.automatica, !!extra.pelo_quazar, origem === "advogado" ? (extra.quem || "Ana") : null]);
+      }
+      return { k, cv };
+    }
+    const pendentes = async (c, args = {}) => (await c.query(
+      "select zorvin_quazar_subsidio_pendentes($1, $2, $3, $4, $5, $6) as r",
+      [args.limite ?? 100, args.porHora ?? 100, args.horas ?? 12, args.maximo ?? 3, args.agora ?? AGORA.toISOString(), args.porDia ?? 100])).rows[0].r;
+    const tem = (lst, k) => lista(lst).some((x) => x.contato_id === k);
+    try {
+      await raiz.query(`do $$ begin
+        if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+        if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+        if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role nologin bypassrls; end if;
+      end $$;`);
+
+      // ---- 173a. banco limpo, e sem o 059/069/070/075 ----
+      {
+        const limpo = await bancoNovo();
+        const r = await guardado(() => aplicar(limpo, S091));
+        ok("173a num banco limpo, o 091 não faz nada e diz isso", /não rodou/.test(JSON.stringify(r)), JSON.stringify(r));
+        const meio = await bancoNovo();
+        await meio.query(BASICO);
+        const r2 = await guardado(() => aplicar(meio, S091));
+        const cols = (await meio.query(`select count(*)::int as n from information_schema.columns
+                       where table_name in ('fila_envio','mensagens') and column_name = 'quazar_subsidio'`)).rows[0].n;
+        ok("e sem os outros scripts, as marcas entram assim mesmo (o Vantoro não perde as tentativas)", cols === 2 && /não rodou/.test(JSON.stringify(r2)), JSON.stringify(r2));
+      }
+
+      // ---- 173b. a instalação ----
+      const c = await bancoNovo();
+      await c.query(BASICO); await c.query(RESTO);
+      await c.query(`insert into advogados values ($1,'SAC','5571999991932',1,true), ($2,'Acordos','5571999990002',2,true),
+                     ($3,'Caída','5571999990003',1,true), ($4,'SAC 2','5571999990004',1,true)`, [TEL, TEL2, TEL3, TEL4]);
+      await c.query("insert into prova_caidas values ($1)", [TEL3]);
+      await c.query(`insert into zorvin_quazar_responde values (1, true), (2, false)`);
+      await c.query(`insert into tags values (1, 'Subsídio emenda', 'subsidio:SUBSIDIO EMENDA'), (2, 'Urgente', null)`);
+      const conf = await guardado(() => aplicar(c, S091));
+      ok("173b o 091 aplica, e a conferência não acusa defeito", lista(conf).length >= 4 && !defeito(conf), JSON.stringify(conf));
+
+      // ---- 173c. quem o Quazar procura ----
+      const A = await cliente(c, { msgs: [["contato", 40], ["advogado", 13]] });
+      const B = await cliente(c, { msgs: [["advogado", 40], ["contato", 20]] });                       // espera a equipe
+      const C2 = await cliente(c, { msgs: [["contato", 40], ["advogado", 5]] });                        // escrevemos há 5 h
+      const D = await cliente(c, { msgs: [["advogado", 40]] });                                         // nunca escreveu
+      const E = await cliente(c, { msgs: [["contato", 60, { texto: "Não quero mais receber mensagens" }], ["advogado", 40]] });
+      const F = await cliente(c, { tel: TEL2, msgs: [["contato", 40], ["advogado", 13]] });            // departamento desligado
+      const G = await cliente(c, { etiqueta: false, msgs: [["contato", 40], ["advogado", 13]] });      // sem subsídio
+      const H = await cliente(c, { tel: TEL3, msgs: [["contato", 40], ["advogado", 13]] });            // linha caída
+      const I = await cliente(c, { msgs: [["contato", 40], ["advogado", 30], ["advogado", 2, { automatica: true, texto: "Aviso de audiência" }]] });
+      const J = await cliente(c, { msgs: [["contato", 40], ["advogado", 13]] });
+      await c.query("insert into fila_envio (conversa_id, status) values ($1, 'pendente')", [J.cv]); // algo saindo
+      const lst = await pendentes(c);
+      ok("173c o cliente de 13 horas sem resposta é procurado, para a primeira mensagem", tem(lst, A.k)
+         && lista(lst).find((x) => x.contato_id === A.k).acao === "escrever" && lista(lst).find((x) => x.contato_id === A.k).tentativas === 0, JSON.stringify(lst));
+      ok("quem espera a equipe fica de fora", !tem(lst, B.k));
+      ok("a nossa mensagem de 5 horas ainda não tem as 12", !tem(lst, C2.k));
+      ok("quem nunca escreveu ao escritório fica de fora", !tem(lst, D.k));
+      ok("quem pediu para parar de receber fica de fora", !tem(lst, E.k));
+      ok("o departamento sem o Quazar fica de fora", !tem(lst, F.k));
+      ok("sem a etiqueta do subsídio, de fora", !tem(lst, G.k));
+      ok("a linha caída fica de fora", !tem(lst, H.k));
+      ok("o aviso automático (não do Quazar) não conta como a nossa mensagem", tem(lst, I.k)
+         && lista(lst).find((x) => x.contato_id === I.k).ultima_nossa.startsWith(ha(30).slice(0, 16)), JSON.stringify(lista(lst).find((x) => x.contato_id === I.k)));
+      ok("algo saindo na fila segura", !tem(lst, J.k));
+
+      // ---- 173d. o horário comercial ----
+      ok("173d no sábado, ninguém", lista(await pendentes(c, { agora: "2026-12-12T13:00:00Z" })).length === 0);
+      ok("às 8h, ninguém; às 9h, sim", lista(await pendentes(c, { agora: "2026-12-09T11:00:00Z" })).length === 0
+         && lista(await pendentes(c, { agora: "2026-12-09T12:00:00Z" })).length > 0);
+      ok("às 18h, ninguém", lista(await pendentes(c, { agora: "2026-12-09T21:00:00Z" })).length === 0);
+      await c.query("insert into zorvin_feriados values ('2026-12-09', 'Feriado de prova')");
+      ok("no feriado, ninguém", lista(await pendentes(c)).length === 0);
+      await c.query("delete from zorvin_feriados where true");
+
+      // ---- 173e. os tetos ----
+      ok("173e até 1 por telefone por hora", lista(await pendentes(c, { porHora: 1 })).filter((x) => x.acao === "escrever").length === 1);
+      await c.query(`insert into zorvin_quazar_subsidio (contato_id, advogado_id, status, criado_em) values ($1, $2, 'saiu', $3)`, [J.k, TEL, ha(3)]);
+      ok("e o que já saiu hoje conta no teto do dia", lista(await pendentes(c, { porDia: 1 })).filter((x) => x.acao === "escrever").length === 0);
+      await c.query(`delete from zorvin_quazar_subsidio where contato_id = $1`, [J.k]);
+      ok("o outro telefone tem o seu teto", lista(await pendentes(c, { porHora: 1 })).length === 1);
+      const K = await cliente(c, { tel: TEL4, msgs: [["contato", 40], ["advogado", 13]] });
+      const doisTel = lista(await pendentes(c, { porHora: 1 }));
+      ok("com dois telefones, um de cada", doisTel.length === 2 && tem(doisTel, K.k), JSON.stringify(doisTel));
+
+      // ---- 173f. as três tentativas, e parar ----
+      for (const h of [36, 24, 13.5]) {
+        await c.query(`insert into zorvin_quazar_subsidio (contato_id, advogado_id, status, criado_em) values ($1, $2, 'saiu', $3)`, [A.k, TEL, ha(h)]);
+      }
+      const trA = lista(await pendentes(c)).find((x) => x.contato_id === A.k) || {};
+      ok("173f depois de três sem resposta, a ação é parar", trA.acao === "parar" && trA.tentativas === 3, JSON.stringify(trA));
+      await c.query(`insert into zorvin_quazar_subsidio (contato_id, advogado_id, status) values ($1, $2, 'parou')`, [A.k, TEL]);
+      // A CONTA RECOMEÇA quando o cliente escreve.
+      await c.query(`update zorvin_quazar_subsidio set criado_em = $2 where contato_id = $1 and status = 'parou'`, [A.k, ha(1)]);
+      ok("parado (até o cliente escrever), não volta", !tem(await pendentes(c), A.k));
+      await c.query(`delete from zorvin_quazar_subsidio where contato_id = $1`, [A.k]);
+      await c.query(`insert into zorvin_quazar_subsidio (contato_id, advogado_id, status, criado_em) values ($1, $2, 'calada', $3)`, [A.k, TEL, ha(20)]);
+      ok("calado há menos de 24 horas, espera", !tem(await pendentes(c), A.k));
+      await c.query(`delete from zorvin_quazar_subsidio where contato_id = $1`, [A.k]);
+      await c.query(`insert into zorvin_quazar_subsidio (contato_id, advogado_id, status) values ($1, $2, 'pensando')`, [A.k, TEL]);
+      const duas = await guardado(() => c.query(`insert into zorvin_quazar_subsidio (contato_id, advogado_id, status) values ($1, $2, 'pensando')`, [A.k, TEL]));
+      ok("uma reserva só por cliente", duas && duas.codigo === "23505", JSON.stringify(duas));
+      ok("e, reservado, sai da lista", !tem(await pendentes(c), A.k));
+
+      // ---- 173g. a confirmação ----
+      await c.query(`delete from zorvin_quazar_subsidio where true`);
+      const fe = (await c.query("insert into fila_envio (conversa_id, status) values ($1, 'enviada') returning id", [K.cv])).rows[0].id;
+      const fe2 = (await c.query("insert into fila_envio (conversa_id, status, erro_detalhe) values ($1, 'erro', 'falhou') returning id", [C2.cv])).rows[0].id;
+      await c.query(`insert into zorvin_quazar_subsidio (contato_id, advogado_id, status, fila_id) values ($1, $2, 'na_fila', $3), ($4, $2, 'na_fila', $5)`,
+        [K.k, TEL4, fe, C2.k, fe2]);
+      await c.query(`insert into zorvin_quazar_subsidio (contato_id, advogado_id, status, criado_em) values ($1, $2, 'pensando', now() - interval '20 minutes')`, [D.k, TEL]);
+      const cf = (await c.query("select zorvin_quazar_subsidio_confirmar() as r")).rows[0].r;
+      ok("173g a confirmação: uma saiu, uma não, e a reserva presa sai", cf.saiu === 1 && cf.nao_saiu === 1 && cf.presas === 1, JSON.stringify(cf));
+
+      // ---- 173h. as mensagens da equipe, com o follow-up ----
+      const L = await cliente(c, { msgs: [["contato", 5]] });
+      await c.query(`insert into mensagens (conversa_id, origem, texto, criado_em, automatica, pelo_quazar, enviado_por, quazar_subsidio)
+                     values ($1, 'advogado', 'x', now() - interval '2 days', true, true, 'Quazar', true)`, [L.cv]);
+      await c.query(`insert into mensagens (conversa_id, origem, texto, criado_em, automatica, pelo_quazar, enviado_por)
+                     values ($1, 'advogado', 'x', now() - interval '3 days', true, true, 'Quazar')`, [L.cv]);
+      const M = await cliente(c, { msgs: [["contato", 5]] });
+      await c.query(`insert into mensagens (conversa_id, origem, texto, criado_em, automatica, pelo_quazar, enviado_por, quazar_subsidio)
+                     values ($1, 'advogado', 'x', date_trunc('day', now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo' + interval '10 hours', true, true, 'Quazar', true),
+                            ($1, 'advogado', 'x', date_trunc('day', now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo' + interval '11 hours', false, false, 'Ana', false)`, [M.cv]);
+      const eq = (await c.query("select zorvin_mensagens_da_equipe((now() at time zone 'America/Sao_Paulo')::date - 7, 20000) as r")).rows[0].r;
+      const deL = lista(eq.mensagens).filter((x) => x.conversa_id === L.cv);
+      ok("173h o follow-up conta, com quem = Quazar; as outras mensagens do Quazar, não", deL.length === 1 && deL[0].quem === "Quazar"
+         && deL[0].quazar_subsidio === true && deL[0].pelo_celular === false, JSON.stringify(deL));
+      const deM = lista(eq.mensagens).filter((x) => x.conversa_id === M.cv);
+      ok("no mesmo dia, a mensagem de gente vence a do Quazar", deM.length === 1 && deM[0].quem === "Ana" && deM[0].quazar_subsidio === false, JSON.stringify(deM));
+
+      // ---- 173i. quem alcança, e rodar de novo ----
+      const alc = (await c.query(`select has_function_privilege('authenticated', 'zorvin_quazar_subsidio_pendentes(integer, integer, integer, integer, timestamptz, integer)', 'execute') as a,
+                                         has_table_privilege('authenticated', 'zorvin_quazar_subsidio', 'select') as b,
+                                         has_function_privilege('service_role', 'zorvin_quazar_subsidio_pendentes(integer, integer, integer, integer, timestamptz, integer)', 'execute') as s`)).rows[0];
+      ok("173i quem entrou não alcança o registro nem a lista; a ponte sim", !alc.a && !alc.b && alc.s, JSON.stringify(alc));
+      const conf2 = await guardado(() => aplicar(c, S091));
+      const regs = (await c.query("select count(*)::int as n from zorvin_quazar_subsidio")).rows[0].n;
+      ok("rodar de novo não acusa defeito nem apaga o registro", !defeito(conf2) && regs > 0, JSON.stringify(conf2));
+    } finally {
+      for (const cl of clientes) await cl.end().catch(() => {});
+      for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
+      await raiz.end().catch(() => {});
+    }
   }
 }
 
