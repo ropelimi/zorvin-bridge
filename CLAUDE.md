@@ -175,6 +175,15 @@ Variáveis de ambiente (no Render):
   comparação**, só para guardar (nada vai ao cliente).
   `QUAZAR_MODELO_COMPARACAO` (padrão o Haiku 5.5) é o modelo comparado. Ver "A
   comparação dos modelos (script 089, 09/12)".
+- `QUAZAR_SUBSIDIO` — `desligado` para o follow-up do subsídio. **Opcional: sem
+  ela, o Quazar pede ao cliente o que a tarefa de subsídio pede, nos
+  departamentos em que ele responde** (e só com `ANTHROPIC_API_KEY` e o
+  Vantoro). `QUAZAR_SUBSIDIO_HORAS` (12), `QUAZAR_SUBSIDIO_MAXIMO` (3),
+  `QUAZAR_SUBSIDIO_POR_HORA` (6) e `QUAZAR_SUBSIDIO_POR_DIA` (40) mudam a régua;
+  `QUAZAR_SUBSIDIO_ESPACO_MS` fixa o espaço entre duas mensagens do mesmo
+  telefone (sem ela, de 3 a 8 minutos, sorteado); `QUAZAR_SUBSIDIO_INTERVALO_MS`
+  e `QUAZAR_SUBSIDIO_PRIMEIRA_MS` são para a bancada. Ver "O follow-up do Quazar
+  para o subsídio (script 091, 10/12)".
 
 ## Quanto o Vantoro demora — `/vantoro/tempos?token=…`
 
@@ -1823,6 +1832,73 @@ pendentes, a fila uma vez só, sem `readchat`, automática, "enviada" com a hora
 que não é sair, "falhou" com o motivo, o teto por hora, o horário, sem o token,
 e o "Sugerir resposta" lendo os dados do aluno; 169i: os status 1 e 2 recebem, o 3, o 4 e o 5 não, nem o 4 vindo entre os pendentes; 169j: a Ficha do contato (pelo telefone sem o nono dígito, pelo que a captação guardou, o contato que não é aluno, sem login, a lista guardada); 169h: o catálogo de cursos no caso de quem é e de quem não é do Concurso, guardado, e o último que deu certo quando o sistema da UNG falha). As sabotagens do `readchat` e
 da marca de automática são pegas.
+
+## O follow-up do Quazar para o subsídio (script 091, 10/12)
+
+Pedido do Rodrigo: para os clientes com tarefa de **subsídio** aberta no
+Vantoro, o Quazar puxa a conversa sozinho e pede o que a tarefa pede; sem
+resposta em 12 horas, manda um lembrete; só de segunda a sexta, das 9h às 18h
+de Brasília, fora dos feriados; até 3 mensagens, e para. Cada mensagem conta
+como tentativa de contato no Vantoro. E: *"ele precisa interpretar bem o que
+foi pedido … de forma amigável e usando técnicas de persuasão … mostrando uma
+vantagem para ele, e falar tudo isso de forma humanizada."* E, sobre bloqueio:
+*"os nossos telefones do escritório já são todos quentes, inclusive o final
+1932 que é do SAC"* — não há aquecimento, mas valem as boas práticas.
+
+| peça | o quê |
+|---|---|
+| `fila_envio.quazar_subsidio`, `mensagens.quazar_subsidio` | a marca da mensagem do follow-up (entra também `pelo_quazar` e `automatica`: não tira o cliente da fila de espera nem muda a aba). Entram antes da guarda do script |
+| `zorvin_quazar_subsidio` | o registro (`pensando`, `na_fila`, `saiu`, `nao_saiu`, `calada`, `parou`), uma reserva por cliente. Só a ponte alcança |
+| `zorvin_quazar_subsidio_pendentes(limite, por_hora, horas, maximo, agora, por_dia)` | quem o Quazar procura agora (`p_agora` é só da prova). Só a ponte chama |
+| `zorvin_quazar_subsidio_confirmar()` | a mensagem que saiu ou não, e a reserva presa (10 min) |
+| `zorvin_mensagens_da_equipe` | a do 074, mais a mensagem do follow-up, com `quem` = 'Quazar' e `quazar_subsidio: true`; no mesmo dia, a de gente vence. **Versão de referência** (regra 5) |
+| `quazarFollowupDoSubsidio`, no `index.js` | a rodada, de minuto em minuto |
+
+**Quem o Quazar procura** (o banco decide): o contato com conversa marcada com
+a etiqueta automática de um subsídio (075), num departamento em que o Quazar
+responde (069), linha ativa e de pé (070), sem grupo nem arquivada; **que já
+escreveu ao escritório alguma vez**; que **não pediu para parar** de receber
+mensagens (180 dias); que **não está esperando** a equipe (a nossa última
+mensagem é mais nova que a dele; o aviso automático de audiência não conta);
+com a nossa última mensagem há 12 horas ou mais; sem nada saindo na fila. Até
+3 mensagens desde a última do cliente; passadas as 12 horas da terceira, a
+ação é **parar**: uma nota interna do Quazar para a equipe, uma vez. A conta
+recomeça quando o cliente escreve. Calado há menos de 24 horas, ou com a que
+não saiu há menos de 1 hora, espera.
+
+**Sem adivinhar:** a mensagem só sai com o caso do Vantoro lido e uma tarefa de
+subsídio nele. A IA lê "o que a tarefa pede" e a determinação, pede só o que
+falta, mostra a vantagem para o cliente ("para o seu processo seguir"), facilita
+(foto aqui mesmo), termina com um pedido fácil, sem pressão, sem prometer
+prazo, valor ou resultado, sem o código de confirmação. A primeira mensagem se
+apresenta; os lembretes são mais curtos e mudam o ângulo; o último oferece
+falar com uma pessoa.
+
+**As boas práticas contra bloqueio** (os telefones são quentes, sem
+aquecimento):
+
+- só para quem já escreveu ao escritório (tem o número), e nunca para quem
+  pediu para parar;
+- **uma por vez por telefone**, com um **espaço sorteado de 3 a 8 minutos**
+  entre duas mensagens do mesmo telefone (memória da ponte);
+- até 6 por telefone por hora e 40 por dia (dia de Brasília);
+- **nenhum link** na mensagem, e nada de frase pronta: cada uma escrita para a
+  pessoa, com o caso e a conversa dela;
+- só no horário comercial, e nunca pela linha caída (070).
+
+**No Vantoro** (`core/subsidios.py`): a tentativa marcada pelo follow-up é a
+que vem com `quazar_subsidio: true` em `/vantoro/mensagens-da-equipe` (as
+outras mensagens do Quazar continuam de fora, pelos nomes de robô).
+
+Provas: seção 172 (a ponte, 23 conferências: a fila marcada, o pedido com a
+tarefa e as regras, sem link, o lembrete, calada sem subsídio, o cliente que
+escreveu no meio, parar com a nota, desligado, uma por vez por telefone) e
+seção 173 (o 091 num Postgres de verdade, 31: cada régua de quem é procurado,
+o horário, os tetos, parar, a confirmação, as mensagens da equipe e quem
+alcança). Sabotagens pegas: sem o teto do dia; sem quem pediu para parar; sem a
+mensagem de gente vencendo a do Quazar; sem a uma por vez por telefone. **Vaza
+com razão:** tirar "já escreveu ao escritório" — "a nossa última é mais nova
+que a dele" já exige uma mensagem dele.
 
 ## A comparação dos modelos (script 089, 09/12)
 
