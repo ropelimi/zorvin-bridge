@@ -10122,9 +10122,11 @@ setInterval(() => { transcreverOsQueChegaram().catch(() => {}); }, TRANSCRICAO_I
 //  a pessoa não atende. O manual e as rápidas são da equipe inteira, e vão
 //  pela chave da ponte.
 //
-//  O QUE NÃO VAI: as notas internas. Elas guiariam melhor a resposta, mas são
-//  justamente o que a equipe escreve para NÃO chegar ao cliente, e uma
-//  sugestão que as citasse estaria a um Enter de vazá-las.
+//  AS NOTAS INTERNAS VÃO DESDE 10/12 (pedido do Rodrigo: "O Quazar entende
+//  as notas internas? É importante ele passar a ler, para ser direcionado
+//  também"). Até ali ficavam de fora, porque são o que a equipe escreve para
+//  NÃO chegar ao cliente. Elas vão marcadas como da equipe, e a regra (A
+//  CONVERSA INTEIRA) manda segui-las como orientação e nunca citá-las.
 //
 //  A CHAVE MORA SÓ AQUI (`ANTHROPIC_API_KEY`, na Render). O modelo é
 //  `claude-haiku-5-5`, trocável por `COPILOTO_MODELO` sem publicar nada.
@@ -10271,6 +10273,7 @@ function regraDaConversaInteira() {
     '- Em <conversa> está a conversa com este cliente desde o começo, e não só o atendimento de agora. As linhas "--- … ---" marcam quando um atendimento foi finalizado pela equipe e quando o cliente (ou a equipe) voltou a escrever depois.',
     '- Um atendimento finalizado e reaberto é a MESMA conversa, com o MESMO cliente: o que ele já disse, mandou ou combinou antes continua valendo. Use isso: não peça de novo o que ele já mandou, não pergunte o que ele já respondeu e não o trate como um cliente novo. Responda o que ele pede agora.',
     '- Se o começo da conversa não coube, o pedido diz quantas mensagens antigas ficaram de fora.',
+    '- As linhas "Nota interna da equipe …" são anotações que a equipe escreveu para a equipe (o que já foi feito, o combinado, um telefone novo, o que não fazer). O cliente NÃO as viu. Siga o que elas dizem para se orientar, mas nunca cite nem copie a nota, não diga ao cliente que existe uma anotação e não repita na mensagem senha, CPF ou dado que esteja nela. Se uma nota diz para não falar de algo, não fale.',
   ].join('\n');
 }
 
@@ -11492,7 +11495,18 @@ async function outrasConversasDoCliente(cliente, conversa, conversaId, linha = l
     const { data: msgs, error: e4 } = await cliente.from('mensagens').select('*').in('conversa_id', [...porConversa.keys()])
       .order('criado_em', { ascending: false }).order('id', { ascending: false }).limit(COPILOTO_TETO_DAS_OUTRAS);
     if (e4) throw e4;
-    if (!(msgs || []).length) return [];
+    // AS NOTAS INTERNAS DE LÁ (10/12), como as desta conversa. A falha não
+    // derruba o histórico: ficam só as mensagens.
+    let notasDeLa = [];
+    try {
+      const { data: ns, error: en } = await cliente.from('notas').select('*').in('conversa_id', [...porConversa.keys()])
+        .order('criado_em', { ascending: false }).limit(COPILOTO_TETO_NOTAS_INTERNAS);
+      if (en) throw en;
+      notasDeLa = (ns || []).filter(notaQueAIALe);
+    } catch (e) {
+      console.error('copiloto: não consegui ler as notas internas dos outros telefones', (e && e.code) || '', (e && e.message) || e);
+    }
+    if (!(msgs || []).length && !notasDeLa.length) return [];
     const nomeDoTelefone = (c) => cortarTexto(semAEtiqueta(String((c.advogado && c.advogado.nome) || 'outro telefone')), 60);
     const telefones = [...new Set(outras.map(nomeDoTelefone))];
     const itens = (msgs || []).map((m) => {
@@ -11501,11 +11515,33 @@ async function outrasConversasDoCliente(cliente, conversa, conversaId, linha = l
       const outroNumero = c.contato_id !== contato.id && ct && ct.numero ? `, outro número do cliente (${String(ct.numero).slice(-4)})` : '';
       return { marco: true, outra: true, criado_em: m.criado_em, texto: `(telefone ${nomeDoTelefone(c)}${outroNumero}) ${linha(m)}` };
     });
+    for (const n of notasDeLa) {
+      const c = porConversa.get(n.conversa_id);
+      if (c) itens.push({ marco: true, criado_em: n.criado_em, texto: `(telefone ${nomeDoTelefone(c)}) ${linhaDaNotaParaOResumo(n)}` });
+    }
     return [{ marco: true, fixo: true, criado_em: null, texto: `(Esta linha do tempo junta o histórico do cliente em outros telefones do escritório: ${telefones.join(', ')}. `
       + 'As linhas que começam com "(telefone …)" são de lá; as outras são desta conversa. Use o que está lá para entender o caso e não pedir de novo o que o cliente já mandou, '
       + 'mas você responde SEMPRE por esta conversa, e não diga ao cliente que leu outra conversa a não ser que ele fale dela.)' }, ...itens];
   } catch (e) {
     console.error('copiloto: não consegui ler o histórico do cliente nos outros telefones — leio só esta conversa', (e && e.code) || '', (e && e.message) || e);
+    return [];
+  }
+}
+
+/** AS NOTAS INTERNAS DESTA CONVERSA (10/12), lidas como quem pediu, as mais
+ *  recentes (até COPILOTO_TETO_NOTAS_INTERNAS), cada uma numa linha que diz que o
+ *  cliente não a viu. A apagada não vai. A leitura que falha não segura a
+ *  resposta: uma linha no log, e ela sai sem as notas. */
+const COPILOTO_TETO_NOTAS_INTERNAS = 80;
+async function notasParaOCopiloto(cliente, conversaId) {
+  try {
+    const { data, error } = await cliente.from('notas').select('*').eq('conversa_id', conversaId)
+      .order('criado_em', { ascending: false }).limit(COPILOTO_TETO_NOTAS_INTERNAS);
+    if (error) throw error;
+    return (data || []).filter(notaQueAIALe)
+      .map((n) => ({ marco: true, criado_em: n.criado_em, texto: linhaDaNotaParaOResumo(n) }));
+  } catch (e) {
+    console.error('copiloto: não consegui ler as notas internas — respondo sem elas', (e && e.code) || '', (e && e.message) || e);
     return [];
   }
 }
@@ -11548,7 +11584,7 @@ function conversaNoPedido(itens, linha, marcosTodos = []) {
  *  conversa sem mensagem não é falha, porque o texto da atendente pode ser o
  *  primeiro dela. */
 async function lerParaOCopiloto(comoQuemPediu, conversa, conversaId, { semMensagensServe = false, linha = linhaParaOCopiloto } = {}) {
-  const [lidas, manual, rapidas, departamento, licoes, marcosDaConversa, outras] = await Promise.all([
+  const [lidas, manual, rapidas, departamento, licoes, marcosDaConversa, outras, notasDaConversa] = await Promise.all([
     lerMensagensParaOCopiloto(comoQuemPediu, conversaId),
     lerManualDoCopiloto(),
     lerRapidasParaOCopiloto(),
@@ -11556,8 +11592,9 @@ async function lerParaOCopiloto(comoQuemPediu, conversa, conversaId, { semMensag
     lerLicoesDoCopiloto(),
     marcosDosAtendimentos(comoQuemPediu, conversaId),
     outrasConversasDoCliente(comoQuemPediu, conversa, conversaId, linha),
+    notasParaOCopiloto(comoQuemPediu, conversaId),
   ]);
-  const marcos = [...marcosDaConversa, ...outras];
+  const marcos = [...marcosDaConversa, ...outras, ...notasDaConversa];
   if (lidas.error) {
     console.error('copiloto: não consegui ler as mensagens', lidas.error.message);
     return { falha: { status: 502, corpo: { ok: false,
