@@ -33835,10 +33835,10 @@ console.log("\n172. O follow-up do Quazar para o subsídio (091)");
   const sistemaDe = (p) => ((p && p.system) || []).map((b) => b.text || "").join("\n");
   const BOA = { responder: true, mensagem: "MENSAGEM-DO-SUBSIDIO Boa tarde! Para o seu processo seguir, preciso do extrato.", resumo: "pedi o extrato", motivo: "" };
   const registros = (t) => t.sb.dados.zorvin_quazar_subsidio || [];
-  async function rodada({ caso = CASO_COM, item = {}, resposta = BOA, extraEnv = {}, mensagens = null, perguntas = [], itens = null } = {}) {
+  async function rodada({ caso = CASO_COM, item = {}, resposta = BOA, extraEnv = {}, mensagens = null, perguntas = [], itens = null, finalizadoPor = null, notas = null } = {}) {
     const claude = await subirClaude(resposta);
     const van = await subirVantoro(caso);
-    const ITEM = { contato_id: "k1", conversa_id: "c1", advogado_id: TELEFONE.id, ultima_cliente: haHoras(40), ultima_nossa: haHoras(13),
+    const ITEM = { contato_id: "k1", conversa_id: "c1", advogado_id: TELEFONE.id, ultima_cliente: haHoras(100), ultima_nossa: haHoras(80),
                    tentativas: 0, acao: "escrever", ...item };
     const t = await subirTudo({ ANTHROPIC_API_KEY: "sk-ant-de-mentira", ANTHROPIC_API_URL: claude.url, COPILOTO_MODELO: "",
       VANTORO_API_URL: van.url, VANTORO_API_TOKEN: "tok-vantoro",
@@ -33846,13 +33846,14 @@ console.log("\n172. O follow-up do Quazar para o subsídio (091)");
       tabelas: {
         contatos: [{ id: "k1", numero: "5571988881149", nome: "Maria", vantoro_cliente_id: 88 },
                    { id: "k2", numero: "5571988882249", nome: "Joana", vantoro_cliente_id: 88 }],
-        conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", situacao: "finalizado" },
+        conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", situacao: "finalizado", protocolo: "2026-000001" },
                     { id: "c2", advogado_id: TELEFONE.id, contato_id: "k2", situacao: "finalizado" }],
         mensagens: mensagens || [
-          { id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Oi", criado_em: haHoras(40) },
-          { id: "m2", conversa_id: "c1", origem: "advogado", tipo: "texto", texto: "Olá, tudo bem?", criado_em: haHoras(13), enviado_por: "Ana" }],
+          { id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Oi", criado_em: haHoras(100) },
+          { id: "m2", conversa_id: "c1", origem: "advogado", tipo: "texto", texto: "Olá, tudo bem?", criado_em: haHoras(80), enviado_por: "Ana" }],
         zorvin_copiloto: [{ id: true, instrucoes: "MANUAL", nome_do_escritorio: "Escritório de Prova" }],
-        fila_envio: [], notas: [], zorvin_quazar_subsidio: [],
+        fila_envio: [], notas: notas || [], zorvin_quazar_subsidio: [],
+        zorvin_atendimentos: [{ id: "at1", conversa_id: "c1", protocolo: "2026-000001", finalizado_em: haHoras(70), finalizado_por: finalizadoPor }],
       },
       rpcs: {
         zorvin_quazar_subsidio_pendentes: (json, dados) => {
@@ -33897,6 +33898,11 @@ console.log("\n172. O follow-up do Quazar para o subsídio (091)");
     ok("e não oferecem falar com uma pessoa no último lembrete", /sem oferecer outra pessoa/.test(sis)
        && !/se ele preferir falar com uma pessoa/.test(sis));
     ok("o log não leva a mensagem", !/MENSAGEM-DO-SUBSIDIO/.test(t.registro.join("")));
+    ok("e mandam nunca falar de dinheiro (custas, guia, boleto, pagamento, valor)", /DINHEIRO NUNCA/.test(sis)
+       && /NUNCA fale de custas, guia, boleto, pagamento/.test(sis));
+    ok("e mandam ler a conversa e não escrever quando a equipe já tratou ou a conversa terminou com agradecimento",
+       /LEIA A CONVERSA E INTERPRETE/.test(sis) && /a equipe já tratou deste assunto/.test(sis) && /agradecimento/.test(sis)
+       && /Na dúvida sobre o que a tarefa pede, não escreva/.test(sis));
     await r.parar();
   }
 
@@ -33929,7 +33935,7 @@ console.log("\n172. O follow-up do Quazar para o subsídio (091)");
 
   // ---- 172e. o cliente escreveu enquanto o Quazar pensava: nada sai ----
   {
-    const r = await rodada({ item: { ultima_cliente: haHoras(50) } });
+    const r = await rodada({ item: { ultima_cliente: haHoras(110) } });
     await esperaAte(() => r.claude.pedidos.length >= 1);
     await espera(900);
     ok("172e o cliente que escreveu depois da lista segura a mensagem", !(r.t.sb.dados.fila_envio || []).length
@@ -33980,6 +33986,76 @@ console.log("\n172. O follow-up do Quazar para o subsídio (091)");
       itens: [{ contato_id: "k1", conversa_id: "c1" }, { contato_id: "k2", conversa_id: "c2" }] });
     await esperaAte(() => (r.t.sb.dados.fila_envio || []).length >= 2);
     ok("e com o espaço zerado, as duas saem", (r.t.sb.dados.fila_envio || []).length === 2, String((r.t.sb.dados.fila_envio || []).length));
+    await r.parar();
+  }
+
+  // ---- 172j. a tarefa de subsídio que fala de dinheiro (custas, condenação): calada, e a IA nem é chamada ----
+  for (const [nome, tarefa] of [
+    ["condenação", { titulo: "SUBSÍDIO CONDENAÇÃO", descricao: "Verificar com o cliente." }],
+    ["custas na determinação", { titulo: "SUBSÍDIO EMENDA", descricao: "Pedir ao cliente o que o juiz determinou.",
+      determinacao: { data: "2026-11-01", processo: P1, texto: "Intime-se a parte autora para recolher as custas iniciais." } }],
+    ["guia", { titulo: "SUBSÍDIO", descricao: "Perguntar se o cliente recebeu a guia." }],
+  ]) {
+    const caso = { ...CASO_COM, tarefas: [{ situacao: "pendente", origem: "Vantoro", processo: P1, subsidio: true, determinacao: null, ...tarefa }] };
+    const r = await rodada({ caso });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "calada"));
+    ok(`172j a tarefa de subsídio com ${nome}: calada, sem IA e sem fila`,
+       registros(r.t).some((q) => q.status === "calada" && /custas, pagamento ou valor/.test(q.motivo || ""))
+       && !r.claude.pedidos.length && !(r.t.sb.dados.fila_envio || []).length, JSON.stringify(registros(r.t)));
+    await r.parar();
+  }
+
+  // ---- 172k. a mensagem que fala de dinheiro não sai, diga a IA o que disser ----
+  {
+    const r = await rodada({ resposta: { ...BOA, mensagem: "Bom dia! O senhor já recebeu a guia das custas?" } });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "calada"));
+    ok("172k a mensagem com custas não vai para a fila", !(r.t.sb.dados.fila_envio || []).length
+       && registros(r.t).some((q) => q.status === "calada" && /não saiu/.test(q.motivo || "")), JSON.stringify(registros(r.t)));
+    await r.parar();
+  }
+
+  // ---- 172l. alguém da equipe falou com o cliente nos últimos 3 dias: a equipe cuida ----
+  {
+    const r = await rodada({ item: { ultima_cliente: haHoras(30), ultima_nossa: haHoras(20) }, mensagens: [
+      { id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Obrigado pela explicação", criado_em: haHoras(30) },
+      { id: "m2", conversa_id: "c1", origem: "advogado", tipo: "texto", texto: "Eu que agradeço", criado_em: haHoras(20), enviado_por: "Ana" }] });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "calada"));
+    ok("172l a equipe falou há 20 horas: calada, sem IA e sem fila", registros(r.t).some((q) => q.status === "calada" && /equipe/.test(q.motivo || ""))
+       && !r.claude.pedidos.length && !(r.t.sb.dados.fila_envio || []).length, JSON.stringify(registros(r.t)));
+    await r.parar();
+  }
+  {
+    const r = await rodada({ item: { ultima_cliente: haHoras(100), ultima_nossa: haHoras(20) }, mensagens: [
+      { id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Oi", criado_em: haHoras(100) },
+      { id: "m2", conversa_id: "c1", origem: "advogado", tipo: "texto", texto: "Lembrete", criado_em: haHoras(20), enviado_por: "Quazar", pelo_quazar: true, automatica: true }] });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "na_fila"));
+    ok("e a mensagem do próprio Quazar não conta como a equipe (o lembrete sai)", (r.t.sb.dados.fila_envio || []).length === 1, JSON.stringify(registros(r.t)));
+    await r.parar();
+  }
+
+  // ---- 172m. a conversa finalizada por uma pessoa: nenhuma mensagem, só a nota, uma vez ----
+  {
+    const r = await rodada({ finalizadoPor: "u-ana" });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "calada"));
+    const notas = r.t.sb.dados.notas || [];
+    ok("172m finalizada por uma pessoa: nada vai ao cliente, e a IA nem é chamada", !(r.t.sb.dados.fila_envio || []).length
+       && !r.claude.pedidos.length, JSON.stringify(registros(r.t)));
+    ok("e fica uma nota interna do Quazar lembrando a tarefa aberta no Vantoro", notas.length === 1 && notas[0].autor === "Quazar"
+       && /tarefa de subsídio aberta no Vantoro/.test(notas[0].texto || "") && /conclua-a no Vantoro/.test(notas[0].texto || ""), JSON.stringify(notas));
+    await r.parar();
+  }
+  {
+    const r = await rodada({ finalizadoPor: "u-ana", notas: [{ id: "n0", conversa_id: "c1", autor: "Quazar", criado_em: haHoras(30),
+      texto: "Quazar: esta conversa foi finalizada, mas ainda existe uma tarefa de subsídio aberta no Vantoro para este cliente." }] });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "calada"));
+    ok("e a nota não se repete", (r.t.sb.dados.notas || []).length === 1 && !(r.t.sb.dados.fila_envio || []).length, JSON.stringify(r.t.sb.dados.notas));
+    await r.parar();
+  }
+  {
+    const r = await rodada({ finalizadoPor: null });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "na_fila"));
+    ok("a conversa finalizada pela faxina do Quazar (sem pessoa) segue com o follow-up", (r.t.sb.dados.fila_envio || []).length === 1
+       && !(r.t.sb.dados.notas || []).length, JSON.stringify(registros(r.t)));
     await r.parar();
   }
 

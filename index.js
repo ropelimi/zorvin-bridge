@@ -13226,6 +13226,16 @@ async function casoNoVantoro(contato) {
  *    CASO_TETO_DO_TEXTO; as outras, com o começo. A intimação que é a
  *    determinação de um subsídio não é escrita duas vezes.
  *  O Vantoro de antes não manda essas chaves, e o caso sai como saía. */
+// A TAREFA DE SUBSÍDIO QUE FALA DE DINHEIRO (10/12): custas, condenação,
+// guia, boleto, pagamento, depósito, preparo, honorários, valor. O Quazar não
+// pede isso ao cliente: no dia 10/12 ele perguntou por "uma guia das custas" a
+// quem o juiz condenou. Olha o título, o que a tarefa pede e a determinação;
+// pegar a mais é o erro barato (a tarefa fica para a equipe).
+const DINHEIRO_NA_TAREFA = /\bcustas?\b|condena[çc][ãa]o|condenad|\bguias?\b|boleto|pagament|\bpaga[rs]?\b|\bpague|dep[óo]sit|\bpreparo\b|recolh|honor[áa]ri|sucumb|\bmultas?\b|r\$|\bvalor(es)?\b|d[ée]bito|parcela|\bpix\b|\btaxas?\b/i;
+function subsidioDeDinheiro(t) {
+  const d = (t && t.determinacao) || {};
+  return DINHEIRO_NA_TAREFA.test([t && t.titulo, t && t.descricao, d.texto].map((x) => String(x || '')).join(' \n '));
+}
 const CASO_TETO_DA_LINHA = 1600;
 const CASO_TETO_DO_TEXTO = 8000;
 function textoDoCaso(c) {
@@ -13293,6 +13303,8 @@ function textoDoCaso(c) {
     texto,
     andamentosComDocumento: comDocumento,
     subsidios: subsidios.length,
+    // As de DINHEIRO (custas, condenação, guia, pagamento…): só a equipe trata (10/12).
+    subsidiosDeDinheiro: subsidios.filter(subsidioDeDinheiro).length,
     contagem: `${processos.length} processo(s), ${intimacoes.length} intimação(ões), ${tarefas.length} tarefa(s) `
       + `(${pendentes.length} pendente(s)${subsidios.length ? `, ${subsidios.length} de subsídio` : ''})`,
   };
@@ -15975,6 +15987,7 @@ const QUAZAR_SUBSIDIO_MAXIMO = inteiroEntre(process.env.QUAZAR_SUBSIDIO_MAXIMO, 
 const QUAZAR_SUBSIDIO_POR_HORA = inteiroEntre(process.env.QUAZAR_SUBSIDIO_POR_HORA, 1, 60, 6);
 const QUAZAR_SUBSIDIO_POR_DIA = inteiroEntre(process.env.QUAZAR_SUBSIDIO_POR_DIA, 1, 500, 40);
 const QUAZAR_SUBSIDIO_POR_VOLTA = 3;
+const QUAZAR_SUBSIDIO_DIAS_DA_EQUIPE = inteiroEntre(process.env.QUAZAR_SUBSIDIO_DIAS_DA_EQUIPE, 1, 30, 3);
 // O ESPAÇO ENTRE DUAS MENSAGENS DO MESMO TELEFONE: sorteado de 3 a 8 minutos
 // (mensagens em rajada, iguais e no mesmo compasso são o que o WhatsApp lê como
 // robô). `QUAZAR_SUBSIDIO_ESPACO_MS` fixa o espaço (a bancada usa 0).
@@ -15995,6 +16008,13 @@ const QUAZAR_SUBSIDIO_REGRAS = [
   '- Leia em <caso> o bloco TAREFAS DE SUBSÍDIO: "o que a tarefa pede" e a determinação que a originou. Descubra EXATAMENTE o que falta: qual documento, de quem (em nome de quem), de qual período ou data, e em que formato (foto legível, PDF, print).',
   '- Leia a conversa inteira: se o cliente JÁ mandou o que a tarefa pede, ou parte, não peça de novo o que veio; peça só o que falta. Se ele já mandou tudo, não escreva (responder = false, e diga isso em motivo).',
   '- Peça uma coisa de cada vez quando forem muitas; no máximo três itens na mesma mensagem, escritos em linguagem do dia a dia ("o extrato do banco de março", e não "documentação comprobatória").',
+  '',
+  'DINHEIRO NUNCA',
+  '- NUNCA fale de custas, guia, boleto, pagamento, depósito, preparo, taxa, honorários, condenação, multa ou qualquer valor, nem pergunte se o cliente recebeu ou pagou alguma coisa. Se a tarefa ou a determinação é sobre isso, não escreva (responder = false, motivo: "é sobre dinheiro: a equipe trata"). Isso vale mesmo que a tarefa peça.',
+  '',
+  'LEIA A CONVERSA E INTERPRETE',
+  '- Antes de escrever, leia a conversa inteira e pergunte: a equipe já tratou deste assunto com o cliente? Já pediu o documento, explicou o que falta, combinou alguma coisa? O cliente já respondeu que não tem, que vai mandar, ou que não pode? A conversa terminou há pouco com um agradecimento ("obrigado pela explicação", "eu que agradeço")? Em qualquer desses casos, não escreva (responder = false, e diga o porquê em motivo): quem cuida é a equipe.',
+  '- Só escreva quando o pedido ainda não foi feito ao cliente, ou foi feito há dias e ficou sem resposta, e quando você entendeu com clareza o que a tarefa pede. Na dúvida sobre o que a tarefa pede, não escreva.',
   '',
   'COMO CONVENCER, DE UM JEITO HUMANO',
   '- Escreva como uma pessoa atenciosa da equipe escreveria: calorosa, próxima, simples, sem cara de robô e sem juridiquês. Frases curtas. Pode usar um emoji discreto, no máximo um.',
@@ -16082,6 +16102,30 @@ async function escreverOSubsidio(item) {
       ? 'O caso foi lido, e não há tarefa de subsídio pendente nele.'
       : `O caso não foi lido (${(caso && caso.motivo) || 'motivo desconhecido'}).`, contexto: contextoDoQueLeu(caso) };
   }
+  // A CONVERSA QUE UMA PESSOA FINALIZOU (10/12, o caso do Dr. Jorge): o
+  // Quazar não escreve ao cliente; deixa uma nota interna, uma vez, lembrando
+  // que a tarefa de subsídio continua aberta no Vantoro.
+  const finalizada = await finalizadaPorUmaPessoa(conversa.id);
+  if (finalizada === null) return { desfecho: 'tentar' };
+  if (finalizada) {
+    const nota = await notaDaTarefaAberta(conversa.id);
+    if (nota === null) return { desfecho: 'tentar' };
+    return { desfecho: 'calada', motivo: nota === 'deixada'
+      ? 'A conversa foi finalizada pela equipe: deixei uma nota lembrando a tarefa aberta no Vantoro.'
+      : 'A conversa foi finalizada pela equipe (a nota da tarefa aberta já estava lá).', contexto: contextoDoQueLeu(caso) };
+  }
+  // DINHEIRO É DA EQUIPE (10/12): com qualquer tarefa de subsídio que fale de
+  // custas, condenação, guia, pagamento ou valor, o Quazar não escreve.
+  if (caso.subsidiosDeDinheiro > 0) {
+    return { desfecho: 'calada', motivo: 'A tarefa de subsídio fala de custas, pagamento ou valor: isso é da equipe.', contexto: contextoDoQueLeu(caso) };
+  }
+  // A EQUIPE ESTÁ NA CONVERSA (10/12): se alguém da equipe escreveu ao cliente
+  // nos últimos dias, quem cuida é ela, e o Quazar não puxa assunto por cima.
+  const equipe = await equipeFalouComOCliente(item.contato_id);
+  if (equipe === null) return { desfecho: 'tentar' };
+  if (equipe) {
+    return { desfecho: 'calada', motivo: `Alguém da equipe falou com o cliente nos últimos ${QUAZAR_SUBSIDIO_DIAS_DA_EQUIPE} dias: a equipe cuida.`, contexto: contextoDoQueLeu(caso) };
+  }
   const lido = await lerParaOCopiloto(supabase, conversa, item.conversa_id, { linha: linhaDaNoite, semMensagensServe: true });
   if (lido.falha) return { desfecho: 'tentar' };
   const escritorio = await nomeDoEscritorio();
@@ -16103,7 +16147,53 @@ async function escreverOSubsidio(item) {
     return { desfecho: 'tentar' };
   }
   if (!resposta.responder) return { desfecho: 'calada', motivo: resposta.motivo || 'Nada a pedir agora.', contexto };
+  // A SEGUNDA GUARDA: a mensagem que fala de dinheiro não sai, diga a IA o que disser.
+  if (DINHEIRO_NA_TAREFA.test(resposta.mensagem || '')) {
+    return { desfecho: 'calada', motivo: 'A mensagem falava de custas, pagamento ou valor, e não saiu: isso é da equipe.', contexto };
+  }
   return { desfecho: 'pronta', texto: resposta.mensagem, resumo: resposta.resumo, contexto };
+}
+
+/** A conversa está finalizada, e quem finalizou foi uma PESSOA (o Finalizar,
+ *  e não a faxina do Quazar)? `null` se não deu para ler. */
+async function finalizadaPorUmaPessoa(conversaId) {
+  const { data: convs, error } = await supabase.from('conversas').select('*').eq('id', conversaId).limit(1);
+  if (error) return null;
+  const c = (convs || [])[0];
+  if (!c || c.situacao !== 'finalizado' || !c.protocolo) return false;
+  const { data: ats, error: e2 } = await supabase.from('zorvin_atendimentos').select('*')
+    .eq('conversa_id', conversaId).eq('protocolo', c.protocolo).limit(1);
+  if (e2) return semATabela(e2) ? false : null;
+  return !!((ats || [])[0] || {}).finalizado_por;
+}
+
+const MARCA_DA_TAREFA_ABERTA = 'ainda existe uma tarefa de subsídio aberta no Vantoro';
+/** A nota interna da tarefa aberta, uma vez a cada 30 dias por conversa. */
+async function notaDaTarefaAberta(conversaId) {
+  const desde = new Date(Date.now() - 30 * 86400000).toISOString();
+  const { data, error } = await supabase.from('notas').select('id').eq('conversa_id', conversaId)
+    .eq('autor', NOME_DO_ASSISTENTE).ilike('texto', `%${MARCA_DA_TAREFA_ABERTA}%`).gte('criado_em', desde).limit(1);
+  if (error) return null;
+  if ((data || []).length) return 'ja_tinha';
+  const texto = `${NOME_DO_ASSISTENTE}: esta conversa foi finalizada, mas ${MARCA_DA_TAREFA_ABERTA} para este cliente. `
+    + 'Não mandei mensagem ao cliente. Se a tarefa já foi resolvida, conclua-a no Vantoro; se não, a equipe decide como seguir.';
+  const { error: e2 } = await supabase.from('notas').insert({ conversa_id: conversaId, texto, autor: NOME_DO_ASSISTENTE });
+  if (e2) return null;
+  return 'deixada';
+}
+
+/** Alguém da EQUIPE (gente: nem o Quazar, nem o aviso automático) escreveu ao
+ *  cliente, em qualquer conversa dele, nos últimos dias? `null` se não deu para ler. */
+async function equipeFalouComOCliente(contatoId) {
+  const { data: convs, error: e1 } = await supabase.from('conversas').select('id').eq('contato_id', contatoId);
+  if (e1) return null;
+  const ids = (convs || []).map((c) => c.id);
+  if (!ids.length) return false;
+  const desde = new Date(Date.now() - QUAZAR_SUBSIDIO_DIAS_DA_EQUIPE * 86400000).toISOString();
+  const { data, error } = await supabase.from('mensagens').select('*').in('conversa_id', ids)
+    .eq('origem', 'advogado').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(50);
+  if (error) return null;
+  return (data || []).some((m) => m.automatica !== true && m.pelo_quazar !== true);
 }
 
 /** Confere de novo, antes de pôr na fila, que o cliente não escreveu e que

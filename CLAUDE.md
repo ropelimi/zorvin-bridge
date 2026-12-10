@@ -1892,6 +1892,41 @@ nenhuma inventa nome de atendente. **Só se o cliente perguntar diretamente** se
 é robô ou com quem fala, ele não esconde (a régua do dia, 25/11). Na conversa e
 no Vantoro, a equipe continua vendo que foi o Quazar.
 
+**Dinheiro nunca, e a equipe primeiro (10/12).** No primeiro dia, das 61
+mensagens que saíram, 6 falaram de custas (todas de "Subsídio condenação": o
+Quazar perguntou a um cliente se ele já tinha recebido "a guia das custas"), e
+uma foi para um cliente cuja conversa a equipe tinha encerrado na véspera com
+um "eu que agradeço". Relato do Dr. Jorge e do Dr. Max, e o pedido do Rodrigo:
+*"precisa ler as conversas, saber interpretar o que foi pedido. E não pode
+falar sobre custas, falar sobre valores, etc."*
+
+- **a tarefa de subsídio que fala de dinheiro** (custas, condenação, guia,
+  boleto, pagamento, depósito, preparo, honorários, multa, valor, taxa: o
+  título, o que ela pede e a determinação, `DINHEIRO_NA_TAREFA`,
+  `subsidioDeDinheiro`, `caso.subsidiosDeDinheiro`) **deixa o cliente calado**,
+  sem chamar a IA: é da equipe. Pegar a mais é o erro barato;
+- **a mensagem que a IA escreveu e fala de dinheiro não sai** (a segunda
+  guarda, pela mesma régua);
+- **alguém da equipe (gente, nem o Quazar nem o aviso automático) falou com o
+  cliente nos últimos 3 dias** (`equipeFalouComOCliente`,
+  `QUAZAR_SUBSIDIO_DIAS_DA_EQUIPE`): calado, sem chamar a IA. A leitura que
+  falha tenta de novo mais tarde;
+- **a conversa que uma PESSOA finalizou** (o atendimento de agora com
+  `finalizado_por`, e não a faxina do Quazar) **não recebe mensagem**: fica uma
+  nota interna do Quazar, uma vez a cada 30 dias, dizendo que ainda existe uma
+  tarefa de subsídio aberta no Vantoro e pedindo para concluí-la lá
+  (`finalizadaPorUmaPessoa`, `notaDaTarefaAberta`). Pedido do Rodrigo, pelo caso
+  do Dr. Jorge;
+- **as regras ganharam DINHEIRO NUNCA e LEIA A CONVERSA E INTERPRETE**: não
+  escrever quando a equipe já tratou do assunto, já pediu, o cliente já disse
+  que não tem ou que vai mandar, ou a conversa terminou há pouco com um
+  agradecimento; e, na dúvida sobre o que a tarefa pede, não escrever.
+
+Prova: seção 172, cenas 172j (condenação, custas na determinação, guia), 172k
+(a mensagem com custas), 172l (a equipe falou há 20 horas; e o lembrete do
+próprio Quazar, que não conta) e 172m (a finalizada por uma pessoa: a nota,
+uma vez; e a finalizada pela faxina, que segue). As guardas tiradas reprovam.
+
 **As boas práticas contra bloqueio** (os telefones são quentes, sem
 aquecimento):
 
