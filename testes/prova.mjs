@@ -34400,5 +34400,90 @@ console.log("\n174. O LegalMail lê os documentos que o cliente mandou (092)");
   await van.parar();
 }
 
+// ============================================================
+//  175. A ASSINATURA E AS MENÇÕES (093)
+// ============================================================
+console.log("\n175. A assinatura e as menções (093)");
+{
+  const ACORDOS = { id: "adv-ac", nome: "Acordos 1", numero: "5571900000009", token: "tok-ac", servidor: null, ativo: true, departamento_id: 2 };
+  const GRUPO = "120363000000000175@g.us";
+  const tabelas = {
+    advogados: [{ ...TELEFONE }, { ...ACORDOS }],
+    departamentos: [{ id: 1, nome: "Comercial", slug: "comercial", ordem: 1, ativo: true, assinar_mensagens: false },
+                    { id: 2, nome: "Acordos", slug: "acordos", ordem: 2, ativo: true, assinar_mensagens: true }],
+    contatos: [{ id: "k1", numero: "grupo:120363000000000175" }, { id: "k2", numero: "5571988881175" }, { id: "k3", numero: "5571988882175" }],
+    conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1" }, { id: "c2", advogado_id: TELEFONE.id, contato_id: "k2" },
+                { id: "c3", advogado_id: ACORDOS.id, contato_id: "k3" }],
+    zorvin_participantes_do_grupo: [],
+  };
+  const t = await subirTudo({}, { tabelas });
+  ACORDOS.servidor = TELEFONE.servidor;
+  for (const a of t.sb.dados.advogados) a.servidor = TELEFONE.servidor;
+  const agora = Date.now();
+  const item = (id, conv, extra) => ({ id, conversa_id: conv, tipo: "texto", status: "pendente", tentativas: 0,
+    criado_em: new Date(agora - (100 - id) * 1000).toISOString(), enviado_por: "Rodrigo Sousa", enviado_por_id: "u1", ...extra });
+  t.sb.dados.fila_envio.push(
+    item(1, "c1", { texto: "Oi @Eduarda Chirov, tudo bem? @Eduarda", mencoes: [{ numero: "5511988887777", nome: "Eduarda Chirov" }, { numero: "5511900000000", nome: "Ana" }] }),
+    item(2, "c2", { texto: "MSG-COMERCIAL" }),
+    item(3, "c3", { texto: "MSG-ACORDOS" }),
+    item(4, "c1", { texto: "MSG-QUAZAR", pelo_quazar: true }),
+    item(5, "c3", { tipo: "documento", texto: "", midia_url: "https://exemplo.supabase.co/storage/v1/object/public/anexos/x.pdf", midia_mime: "application/pdf", midia_nome: "x.pdf" }),
+    item(6, "c1", { texto: "MSG-SEM-AUTOR", enviado_por: "WhatsApp", enviado_por_id: null }),
+  );
+  await fetch(`http://127.0.0.1:${t.porta}/ping`);
+  const sairam = () => t.uaz.recebidas.filter((c) => /\/send\//.test(c.caminho));
+  for (let i = 0; i < 40 && sairam().length < 6; i++) await espera(250);
+  const de = (re) => sairam().find((c) => re.test(JSON.stringify(c.corpo)));
+  const g = de(/tudo bem/);
+  ok("175a no grupo, a mensagem sai assinada, com a menção em número", g && g.corpo.text === "Rodrigo Sousa:\nOi @5511988887777, tudo bem? @Eduarda", JSON.stringify(g && g.corpo));
+  ok("e o número marcado vai em `mentions`, só quem está no texto", g && g.corpo.mentions === "5511988887777", JSON.stringify(g && g.corpo));
+  const com = de(/MSG-COMERCIAL/);
+  ok("175b fora do grupo, num departamento que não assina, sai como foi escrita", com && com.corpo.text === "MSG-COMERCIAL" && !com.corpo.mentions, JSON.stringify(com && com.corpo));
+  const ac = de(/MSG-ACORDOS/);
+  ok("175c no Acordos, toda conversa assina", ac && ac.corpo.text === "Rodrigo Sousa:\nMSG-ACORDOS", JSON.stringify(ac && ac.corpo));
+  const qz = de(/MSG-QUAZAR/);
+  ok("175d o Quazar não assina", qz && qz.corpo.text === "MSG-QUAZAR", JSON.stringify(qz && qz.corpo));
+  const doc = sairam().find((c) => /send\/media/.test(c.caminho));
+  ok("175e o anexo sem legenda ganha o nome sozinho", doc && doc.corpo.text === "Rodrigo Sousa", JSON.stringify(doc && doc.corpo));
+  const sa = de(/MSG-SEM-AUTOR/);
+  ok("175f a mensagem sem autor do painel não assina", sa && sa.corpo.text === "MSG-SEM-AUTOR", JSON.stringify(sa && sa.corpo));
+  const linha1 = t.sb.dados.fila_envio.find((f) => f.id === 1);
+  ok("e o texto guardado continua como foi escrito", linha1 && linha1.texto.startsWith("Oi @Eduarda Chirov") && linha1.status === "enviada", JSON.stringify(linha1));
+
+  // ---- 175g. quem escreve no grupo entra na lista do "@", e a menção recebida vira o nome ----
+  const doGrupo = (id, texto, quem, extra = {}) => ({
+    EventType: "messages", owner: TELEFONE.numero,
+    chat: { id: GRUPO, name: "Grupo da Prova", isGroup: true },
+    message: { id, messageid: id, chatid: GRUPO, isGroup: true, fromMe: false, wasSentByApi: false,
+      messageType: "conversation", text: texto, content: texto, messageTimestamp: Date.now(), ...quem, ...extra },
+  });
+  const mandar = (b) => fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+  await mandar(doGrupo("g175-1", "Bom dia", { sender_pn: "5511988887777@s.whatsapp.net", sender_lid: "99887766554433@lid", sender: "99887766554433@lid", senderName: "Eduarda Chirov" }));
+  for (let i = 0; i < 20 && !(t.sb.dados.zorvin_participantes_do_grupo || []).length; i++) await espera(200);
+  const p = (t.sb.dados.zorvin_participantes_do_grupo || [])[0];
+  ok("175g quem escreve no grupo entra na lista, com o número, o lid e o nome", p && p.contato_id === "k1" && p.numero === "5511988887777"
+     && p.lid === "99887766554433" && p.nome === "Eduarda Chirov", JSON.stringify(t.sb.dados.zorvin_participantes_do_grupo));
+  await mandar(doGrupo("g175-2", "@99887766554433 veja isso", { sender_pn: "5511977776666@s.whatsapp.net", senderName: "Outro" },
+    { messageType: "ExtendedTextMessage", content: { text: "@99887766554433 veja isso", contextInfo: { mentionedJID: ["99887766554433@lid"] } } }));
+  let m2 = null;
+  for (let i = 0; i < 20 && !m2; i++) { await espera(200); m2 = t.sb.dados.mensagens.find((x) => x.id_uazapi === "g175-2"); }
+  ok("175h a menção recebida (@lid) vira @Nome na conversa", m2 && m2.texto === "@Eduarda Chirov veja isso", JSON.stringify(m2 && m2.texto));
+  ok("e o número de quem escreveu vira mais um na lista", (t.sb.dados.zorvin_participantes_do_grupo || []).length === 2, JSON.stringify(t.sb.dados.zorvin_participantes_do_grupo));
+  await t.parar();
+
+  // ---- 175i. sem o 093: nenhum departamento assina, e o grupo continua assinando ----
+  const t2 = await subirTudo({}, { tabelas: { ...tabelas, departamentos: [{ id: 1, nome: "Comercial", slug: "comercial", ordem: 1, ativo: true }],
+    zorvin_participantes_do_grupo: undefined } , semTabelas: ["zorvin_participantes_do_grupo"] });
+  for (const a of t2.sb.dados.advogados) a.servidor = TELEFONE.servidor;
+  t2.sb.dados.fila_envio.push(item(1, "c1", { texto: "GRUPO-SEM-093" }), item(2, "c2", { texto: "PESSOA-SEM-093" }));
+  await fetch(`http://127.0.0.1:${t2.porta}/ping`);
+  const s2 = () => t2.uaz.recebidas.filter((c) => /\/send\//.test(c.caminho));
+  for (let i = 0; i < 30 && s2().length < 2; i++) await espera(250);
+  const a2 = s2().find((c) => /GRUPO-SEM/.test(c.corpo.text)); const b2 = s2().find((c) => /PESSOA-SEM/.test(c.corpo.text));
+  ok("175i sem o 093, o grupo assina e o resto sai como sempre", a2 && a2.corpo.text === "Rodrigo Sousa:\nGRUPO-SEM-093" && b2 && b2.corpo.text === "PESSOA-SEM-093",
+     JSON.stringify(s2().map((c) => c.corpo)));
+  await t2.parar();
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
