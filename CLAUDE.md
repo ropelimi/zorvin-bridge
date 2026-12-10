@@ -206,6 +206,8 @@ alguém com "@", como no WhatsApp.
 | `zorvin_participantes_do_grupo` (093) | quem está em cada grupo (o contato do grupo, o número, o lid e o nome), anotado pela ponte a cada mensagem de grupo e semeado da caixa de entrada. Quem entrou lê os dos grupos que vê; só a ponte grava |
 
 **A assinatura** (`deveAssinar`, `textoQueSai`, no `index.js`):
+- **em negrito** (`*Nome:*`, o negrito do WhatsApp), a pedido do Rodrigo
+  depois do primeiro teste (10/12);
 - só a mensagem de gente pelo painel (`enviado_por_id` e `enviado_por`); o
   Quazar, o aviso de audiência, a captação e a mandada pelo celular não;
 - no texto, na legenda do anexo e na correção (a edição troca o texto inteiro);
