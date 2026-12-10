@@ -184,6 +184,50 @@ Variáveis de ambiente (no Render):
   telefone (sem ela, de 3 a 8 minutos, sorteado); `QUAZAR_SUBSIDIO_INTERVALO_MS`
   e `QUAZAR_SUBSIDIO_PRIMEIRA_MS` são para a bancada. Ver "O follow-up do Quazar
   para o subsídio (script 091, 10/12)".
+- `LEGALMAIL_TOKEN` — a senha da porta `/legalmail/documentos`, que deixa o
+  LegalMail ler os documentos que o cliente mandou. **Opcional: sem ela, a
+  porta recusa tudo (503).** Quem a cria é o Rodrigo, longa e aleatória, e
+  passa direto ao LegalMail; nunca vai para o chat. `LEGALMAIL_DIAS` (padrão
+  180) é a janela. Ver "O LegalMail lê os documentos do cliente (script 092,
+  10/12)".
+
+## O LegalMail lê os documentos do cliente (script 092, 10/12)
+
+Pedido do Rodrigo: o Vitor, da LegalMail, precisa ler os documentos que o
+cliente mandou pelo WhatsApp, para usá-los no cumprimento das emendas.
+Decidido com ele: busca **por CPF ou por número do processo**, e só **as
+fotos e os PDFs que o CLIENTE mandou nos últimos 180 dias**: nenhum texto de
+mensagem, nenhum áudio, nada que a equipe mandou.
+
+`GET /legalmail/documentos?cpf=…` ou `?processo=…`, com
+`Authorization: Bearer <LEGALMAIL_TOKEN>`:
+
+| resposta | quando |
+|---|---|
+| 200 `{ok, cliente:{id,nome}, desde, documentos:[{id, data, tipo:'foto'\|'documento', mime, nome, url}], completo}` | achou o cliente (a lista pode vir vazia) |
+| 400 | CPF que não tem 11 dígitos (ou 14, CNPJ), ou processo com menos de 10 |
+| 401 / 503 | a senha falta ou está errada / a ponte não tem `LEGALMAIL_TOKEN` |
+| 404 / 409 | ninguém no cadastro / o processo tem mais de um cliente (procure pelo CPF) |
+| 429 | mais de 60 pedidos num minuto |
+| 502 | o Vantoro não respondeu |
+
+- **O cliente é achado no Vantoro** (`cpf-existe`, ou a busca pelo processo),
+  e os contatos dele no Zorvin são os ligados à ficha (`vantoro_cliente_id`)
+  e os de qualquer telefone da ficha (com e sem o 55 e o nono dígito). Grupo
+  nunca;
+- **só `origem = 'contato'`, `tipo` imagem ou documento**, com arquivo de
+  verdade (a miniatura `data:` e a apagada ficam de fora), até 300, os mais
+  recentes primeiro (`completo` falso quando cortou);
+- **o endereço é o do depósito público** (`anexos`), o mesmo que o painel usa;
+- **a senha é comparada em tempo constante**;
+- **cada pergunta fica anotada** em `zorvin_legalmail_acessos` (092: quando, o
+  tipo da busca, o cliente, quantos documentos, o resultado), **sem o CPF nem o
+  processo**. Só a ponte alcança a tabela. Sem ela, um aviso no log, e a porta
+  responde assim mesmo. O log diz só quantos e o tipo da busca.
+
+Prova: seção 174 (a senha, o CPF com os dois contatos, o processo, os dois
+clientes, o não achado, o CPF incompleto, a anotação sem o CPF e sem a senha
+na ponte). A sabotagem que tira o filtro do cliente e o do grupo é pega por 3.
 
 ## Quanto o Vantoro demora — `/vantoro/tempos?token=…`
 

@@ -34284,5 +34284,88 @@ create or replace function zorvin_linha_caida_desde(p_advogado uuid) returns tim
   }
 }
 
+// ============================================================
+//  174. O LEGALMAIL LÊ OS DOCUMENTOS QUE O CLIENTE MANDOU (092)
+// ============================================================
+console.log("\n174. O LegalMail lê os documentos que o cliente mandou (092)");
+{
+  const vantoroPedidos = [];
+  const van = await new Promise((ok_) => {
+    const srv = http.createServer(async (req, res) => {
+      for await (const _ of req) { /* corpo */ }
+      vantoroPedidos.push(req.url);
+      const json = (st, c) => { res.writeHead(st, { "Content-Type": "application/json" }); res.end(JSON.stringify(c)); };
+      if (/\/clientes\/cpf-existe\?cpf=11122233344$/.test(req.url)) return json(200, { ok: true, encontrado: true, cliente: { id: 88, nome: "MARIA DA PROVA" } });
+      if (/\/clientes\/cpf-existe/.test(req.url)) return json(200, { ok: true, encontrado: false });
+      if (/\/clientes\/buscar\?q=0001111-11\.2025/.test(req.url)) return json(200, { ok: true, clientes: [{ id: 88 }] });
+      if (/\/clientes\/buscar\?q=0002222/.test(req.url)) return json(200, { ok: true, clientes: [{ id: 88 }, { id: 89 }] });
+      if (/\/clientes\/buscar/.test(req.url)) return json(200, { ok: true, clientes: [] });
+      if (/\/clientes\/88$/.test(req.url)) return json(200, { ok: true, cliente: { id: 88, nome: "MARIA DA PROVA",
+        telefones: [{ numero: "(71) 98888-2249", digitos: "71988882249" }] } });
+      json(404, { ok: false });
+    });
+    srv.listen(0, "127.0.0.1", () => ok_({ url: `http://127.0.0.1:${srv.address().port}`, parar: () => new Promise((r) => srv.close(r)) }));
+  });
+  const dia = (d) => new Date(Date.now() - d * 86400000).toISOString();
+  const U = (n) => `https://exemplo.supabase.co/storage/v1/object/public/anexos/recebidos/${n}`;
+  const tabelas = {
+    contatos: [{ id: "k1", numero: "5571988881149", vantoro_cliente_id: 88 },
+               { id: "k2", numero: "5571988882249" },
+               { id: "k3", numero: "grupo:123", vantoro_cliente_id: 88 },
+               { id: "k4", numero: "5571977770000", vantoro_cliente_id: 99 }],
+    conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1" }, { id: "c2", advogado_id: TELEFONE.id, contato_id: "k2" },
+                { id: "c3", advogado_id: TELEFONE.id, contato_id: "k3" }, { id: "c4", advogado_id: TELEFONE.id, contato_id: "k4" }],
+    mensagens: [
+      { id: "d1", conversa_id: "c1", origem: "contato", tipo: "documento", texto: "TEXTO-DO-CLIENTE", midia_url: U("d1.pdf"), midia_mime: "application/pdf", midia_nome: "RG.pdf", criado_em: dia(2) },
+      { id: "d2", conversa_id: "c2", origem: "contato", tipo: "imagem", midia_url: U("d2.jpg"), midia_mime: "image/jpeg", criado_em: dia(5) },
+      { id: "x1", conversa_id: "c1", origem: "contato", tipo: "audio", midia_url: U("x1.ogg"), criado_em: dia(1) },
+      { id: "x2", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Oi", criado_em: dia(1) },
+      { id: "x3", conversa_id: "c1", origem: "advogado", tipo: "documento", midia_url: U("x3.pdf"), criado_em: dia(1) },
+      { id: "x4", conversa_id: "c1", origem: "contato", tipo: "documento", midia_url: U("x4.pdf"), criado_em: dia(200) },
+      { id: "x5", conversa_id: "c1", origem: "contato", tipo: "imagem", midia_url: "data:image/jpeg;base64,AAA", criado_em: dia(1) },
+      { id: "x6", conversa_id: "c3", origem: "contato", tipo: "documento", midia_url: U("x6.pdf"), criado_em: dia(1) },
+      { id: "x7", conversa_id: "c4", origem: "contato", tipo: "documento", midia_url: U("x7.pdf"), criado_em: dia(1) },
+      { id: "x8", conversa_id: "c1", origem: "contato", tipo: "documento", midia_url: null, criado_em: dia(1) },
+    ],
+    zorvin_legalmail_acessos: [],
+  };
+  const TOKEN = "senha-do-legalmail-de-prova";
+  const t = await subirTudo({ LEGALMAIL_TOKEN: TOKEN, VANTORO_API_URL: van.url, VANTORO_API_TOKEN: "tok-vantoro" }, { tabelas });
+  const pedir = async (q, token = TOKEN) => {
+    const r = await fetch(`http://127.0.0.1:${t.porta}/legalmail/documentos${q}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    let corpo = null; try { corpo = await r.json(); } catch (_) { /* nulo */ }
+    return { status: r.status, corpo };
+  };
+  const semToken = await pedir("?cpf=11122233344", null);
+  const errado = await pedir("?cpf=11122233344", "outra-senha-qualquer-de-prova");
+  ok("174a sem a senha, ou com a errada: 401", semToken.status === 401 && errado.status === 401, `${semToken.status} ${errado.status}`);
+  const r = await pedir("?cpf=111.222.333-44");
+  const ids = ((r.corpo && r.corpo.documentos) || []).map((d) => d.id).sort();
+  ok("174b pelo CPF: só os arquivos que o cliente mandou, dos contatos dele (o ligado e o número da ficha)", r.status === 200
+     && JSON.stringify(ids) === JSON.stringify(["d1", "d2"]), JSON.stringify(r.corpo));
+  ok("e cada um diz o tipo, o nome, a data e o endereço, sem o texto das mensagens", r.corpo && r.corpo.documentos.some((d) => d.id === "d1"
+     && d.tipo === "documento" && d.nome === "RG.pdf" && d.url === U("d1.pdf") && d.data)
+     && r.corpo.documentos.some((d) => d.id === "d2" && d.tipo === "foto") && !/TEXTO-DO-CLIENTE/.test(JSON.stringify(r.corpo)), JSON.stringify(r.corpo));
+  ok("e diz o cliente e desde quando", r.corpo && r.corpo.cliente && r.corpo.cliente.id === 88 && r.corpo.desde);
+  const pr = await pedir("?processo=0001111-11.2025.8.05.0001");
+  ok("174c pelo processo (um cliente só): os mesmos documentos", pr.status === 200 && (pr.corpo.documentos || []).length === 2, JSON.stringify(pr.corpo));
+  const dois = await pedir("?processo=0002222-22.2025.8.05.0001");
+  ok("174d o processo com dois clientes: 409, procure pelo CPF", dois.status === 409 && !dois.corpo.documentos, JSON.stringify(dois.corpo));
+  const nada = await pedir("?cpf=99988877766");
+  ok("174e o CPF que o cadastro não tem: 404", nada.status === 404, JSON.stringify(nada.corpo));
+  const ruim = await pedir("?cpf=123");
+  ok("174f o CPF incompleto: 400, sem perguntar ao Vantoro", ruim.status === 400 && !vantoroPedidos.some((u) => /cpf=123$/.test(u)));
+  const acessos = t.sb.dados.zorvin_legalmail_acessos || [];
+  ok("174g cada pergunta fica anotada, sem o CPF nem o processo", acessos.length >= 4 && acessos.some((a) => a.busca === "cpf" && a.documentos === 2)
+     && !/11122233344|111\.222|0001111/.test(JSON.stringify(acessos)), JSON.stringify(acessos));
+  ok("e o log não leva o CPF", !/11122233344|111\.222\.333/.test(t.registro.join("")));
+  await t.parar();
+  const t2 = await subirTudo({ VANTORO_API_URL: van.url, VANTORO_API_TOKEN: "tok-vantoro" }, { tabelas });
+  const r2 = await fetch(`http://127.0.0.1:${t2.porta}/legalmail/documentos?cpf=11122233344`, { headers: { Authorization: "Bearer qualquer" } });
+  ok("174h sem LEGALMAIL_TOKEN na ponte, a porta recusa tudo (503)", r2.status === 503);
+  await t2.parar();
+  await van.parar();
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
