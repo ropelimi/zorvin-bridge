@@ -1870,9 +1870,20 @@ não saiu há menos de 1 hora, espera.
 subsídio nele. A IA lê "o que a tarefa pede" e a determinação, pede só o que
 falta, mostra a vantagem para o cliente ("para o seu processo seguir"), facilita
 (foto aqui mesmo), termina com um pedido fácil, sem pressão, sem prometer
-prazo, valor ou resultado, sem o código de confirmação. A primeira mensagem se
-apresenta; os lembretes são mais curtos e mudam o ângulo; o último oferece
-falar com uma pessoa.
+prazo, valor ou resultado, sem o código de confirmação. Os lembretes são mais
+curtos e mudam o ângulo.
+
+**Como alguém do escritório, e não como assistente virtual (10/12).** Pedido do
+Rodrigo: *"não é para o Quazar se apresentar como assistente virtual, tem apenas
+que ser algo como 'oi, aqui é do escritório Canaverde & Aguiar. Referente ao seu
+processo contra o (nome do Réu)…'"*, e sem a oferta de falar com a equipe, *"a
+ideia é que o cliente já se sinta falando com um humano"*. A primeira mensagem
+diz o nome do escritório (`zorvin_copiloto.nome_do_escritorio`) e a parte
+contrária do processo da tarefa (o "contra …" do `<caso>`); nenhuma diz
+assistente virtual, robô, IA nem Quazar, nenhuma oferece outra pessoa, e
+nenhuma inventa nome de atendente. **Só se o cliente perguntar diretamente** se
+é robô ou com quem fala, ele não esconde (a régua do dia, 25/11). Na conversa e
+no Vantoro, a equipe continua vendo que foi o Quazar.
 
 **As boas práticas contra bloqueio** (os telefones são quentes, sem
 aquecimento):
