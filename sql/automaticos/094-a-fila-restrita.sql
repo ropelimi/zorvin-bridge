@@ -130,6 +130,7 @@ declare
   v_fora bigint;
   v_antes bigint;
   v_depois bigint;
+  v_res text;
 begin
   if not exists (select 1 from information_schema.columns where table_schema = 'public'
                   and table_name = 'usuarios' and column_name = 'so_encaminhadas')
@@ -155,19 +156,20 @@ begin
     end if;
     execute 'select count(*) from public.contatos';
     execute 'reset role';
-    insert into zorvin_conferencia_094 values ('quem só vê a fila não vê o resto',
-      case when v_fora = 0 then 'true' else 'NÃO — viu ' || v_fora || ' conversa(s) fora da fila' end);
+    -- O RESULTADO VAI NUMA VARIÁVEL, e é gravado depois do bloco: o erro de
+    -- propósito desfaz tudo o que foi gravado aqui dentro, inclusive a linha.
+    v_res := case when v_fora = 0 then 'true' else 'NÃO — viu ' || v_fora || ' conversa(s) fora da fila' end;
     raise exception using errcode = 'P0001', message = 'desfazer a conferência 094',
       detail = v_antes::text;
   exception
     when raise_exception then
       if sqlerrm <> 'desfazer a conferência 094' then
-        insert into zorvin_conferencia_094 values ('quem só vê a fila não vê o resto', 'NÃO — ' || sqlerrm);
+        v_res := 'NÃO — ' || sqlerrm;
       end if;
     when others then
-      insert into zorvin_conferencia_094
-        values ('quem só vê a fila não vê o resto', 'NÃO — ' || sqlerrm || ' (código ' || sqlstate || ')');
+      v_res := 'NÃO — ' || sqlerrm || ' (código ' || sqlstate || ')';
   end;
+  insert into zorvin_conferencia_094 values ('quem só vê a fila não vê o resto', coalesce(v_res, 'NÃO — a conferência não chegou ao fim'));
   if exists (select 1 from pg_roles where rolname = 'anon') then
     insert into zorvin_conferencia_094 values ('quem não entrou não chama a função',
       case when has_function_privilege('anon', 'public.zorvin_so_encaminhadas()', 'execute')
