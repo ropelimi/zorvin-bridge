@@ -16102,6 +16102,18 @@ async function escreverOSubsidio(item) {
       ? 'O caso foi lido, e não há tarefa de subsídio pendente nele.'
       : `O caso não foi lido (${(caso && caso.motivo) || 'motivo desconhecido'}).`, contexto: contextoDoQueLeu(caso) };
   }
+  // A CONVERSA QUE UMA PESSOA FINALIZOU (10/12, o caso do Dr. Jorge): o
+  // Quazar não escreve ao cliente; deixa uma nota interna, uma vez, lembrando
+  // que a tarefa de subsídio continua aberta no Vantoro.
+  const finalizada = await finalizadaPorUmaPessoa(conversa.id);
+  if (finalizada === null) return { desfecho: 'tentar' };
+  if (finalizada) {
+    const nota = await notaDaTarefaAberta(conversa.id);
+    if (nota === null) return { desfecho: 'tentar' };
+    return { desfecho: 'calada', motivo: nota === 'deixada'
+      ? 'A conversa foi finalizada pela equipe: deixei uma nota lembrando a tarefa aberta no Vantoro.'
+      : 'A conversa foi finalizada pela equipe (a nota da tarefa aberta já estava lá).', contexto: contextoDoQueLeu(caso) };
+  }
   // DINHEIRO É DA EQUIPE (10/12): com qualquer tarefa de subsídio que fale de
   // custas, condenação, guia, pagamento ou valor, o Quazar não escreve.
   if (caso.subsidiosDeDinheiro > 0) {
@@ -16140,6 +16152,34 @@ async function escreverOSubsidio(item) {
     return { desfecho: 'calada', motivo: 'A mensagem falava de custas, pagamento ou valor, e não saiu: isso é da equipe.', contexto };
   }
   return { desfecho: 'pronta', texto: resposta.mensagem, resumo: resposta.resumo, contexto };
+}
+
+/** A conversa está finalizada, e quem finalizou foi uma PESSOA (o Finalizar,
+ *  e não a faxina do Quazar)? `null` se não deu para ler. */
+async function finalizadaPorUmaPessoa(conversaId) {
+  const { data: convs, error } = await supabase.from('conversas').select('*').eq('id', conversaId).limit(1);
+  if (error) return null;
+  const c = (convs || [])[0];
+  if (!c || c.situacao !== 'finalizado' || !c.protocolo) return false;
+  const { data: ats, error: e2 } = await supabase.from('zorvin_atendimentos').select('*')
+    .eq('conversa_id', conversaId).eq('protocolo', c.protocolo).limit(1);
+  if (e2) return semATabela(e2) ? false : null;
+  return !!((ats || [])[0] || {}).finalizado_por;
+}
+
+const MARCA_DA_TAREFA_ABERTA = 'ainda existe uma tarefa de subsídio aberta no Vantoro';
+/** A nota interna da tarefa aberta, uma vez a cada 30 dias por conversa. */
+async function notaDaTarefaAberta(conversaId) {
+  const desde = new Date(Date.now() - 30 * 86400000).toISOString();
+  const { data, error } = await supabase.from('notas').select('id').eq('conversa_id', conversaId)
+    .eq('autor', NOME_DO_ASSISTENTE).ilike('texto', `%${MARCA_DA_TAREFA_ABERTA}%`).gte('criado_em', desde).limit(1);
+  if (error) return null;
+  if ((data || []).length) return 'ja_tinha';
+  const texto = `${NOME_DO_ASSISTENTE}: esta conversa foi finalizada, mas ${MARCA_DA_TAREFA_ABERTA} para este cliente. `
+    + 'Não mandei mensagem ao cliente. Se a tarefa já foi resolvida, conclua-a no Vantoro; se não, a equipe decide como seguir.';
+  const { error: e2 } = await supabase.from('notas').insert({ conversa_id: conversaId, texto, autor: NOME_DO_ASSISTENTE });
+  if (e2) return null;
+  return 'deixada';
 }
 
 /** Alguém da EQUIPE (gente: nem o Quazar, nem o aviso automático) escreveu ao

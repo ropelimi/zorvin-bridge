@@ -33835,7 +33835,7 @@ console.log("\n172. O follow-up do Quazar para o subsídio (091)");
   const sistemaDe = (p) => ((p && p.system) || []).map((b) => b.text || "").join("\n");
   const BOA = { responder: true, mensagem: "MENSAGEM-DO-SUBSIDIO Boa tarde! Para o seu processo seguir, preciso do extrato.", resumo: "pedi o extrato", motivo: "" };
   const registros = (t) => t.sb.dados.zorvin_quazar_subsidio || [];
-  async function rodada({ caso = CASO_COM, item = {}, resposta = BOA, extraEnv = {}, mensagens = null, perguntas = [], itens = null } = {}) {
+  async function rodada({ caso = CASO_COM, item = {}, resposta = BOA, extraEnv = {}, mensagens = null, perguntas = [], itens = null, finalizadoPor = null, notas = null } = {}) {
     const claude = await subirClaude(resposta);
     const van = await subirVantoro(caso);
     const ITEM = { contato_id: "k1", conversa_id: "c1", advogado_id: TELEFONE.id, ultima_cliente: haHoras(100), ultima_nossa: haHoras(80),
@@ -33846,13 +33846,14 @@ console.log("\n172. O follow-up do Quazar para o subsídio (091)");
       tabelas: {
         contatos: [{ id: "k1", numero: "5571988881149", nome: "Maria", vantoro_cliente_id: 88 },
                    { id: "k2", numero: "5571988882249", nome: "Joana", vantoro_cliente_id: 88 }],
-        conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", situacao: "finalizado" },
+        conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", situacao: "finalizado", protocolo: "2026-000001" },
                     { id: "c2", advogado_id: TELEFONE.id, contato_id: "k2", situacao: "finalizado" }],
         mensagens: mensagens || [
           { id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Oi", criado_em: haHoras(100) },
           { id: "m2", conversa_id: "c1", origem: "advogado", tipo: "texto", texto: "Olá, tudo bem?", criado_em: haHoras(80), enviado_por: "Ana" }],
         zorvin_copiloto: [{ id: true, instrucoes: "MANUAL", nome_do_escritorio: "Escritório de Prova" }],
-        fila_envio: [], notas: [], zorvin_quazar_subsidio: [],
+        fila_envio: [], notas: notas || [], zorvin_quazar_subsidio: [],
+        zorvin_atendimentos: [{ id: "at1", conversa_id: "c1", protocolo: "2026-000001", finalizado_em: haHoras(70), finalizado_por: finalizadoPor }],
       },
       rpcs: {
         zorvin_quazar_subsidio_pendentes: (json, dados) => {
@@ -34029,6 +34030,32 @@ console.log("\n172. O follow-up do Quazar para o subsídio (091)");
       { id: "m2", conversa_id: "c1", origem: "advogado", tipo: "texto", texto: "Lembrete", criado_em: haHoras(20), enviado_por: "Quazar", pelo_quazar: true, automatica: true }] });
     await esperaAte(() => registros(r.t).some((q) => q.status === "na_fila"));
     ok("e a mensagem do próprio Quazar não conta como a equipe (o lembrete sai)", (r.t.sb.dados.fila_envio || []).length === 1, JSON.stringify(registros(r.t)));
+    await r.parar();
+  }
+
+  // ---- 172m. a conversa finalizada por uma pessoa: nenhuma mensagem, só a nota, uma vez ----
+  {
+    const r = await rodada({ finalizadoPor: "u-ana" });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "calada"));
+    const notas = r.t.sb.dados.notas || [];
+    ok("172m finalizada por uma pessoa: nada vai ao cliente, e a IA nem é chamada", !(r.t.sb.dados.fila_envio || []).length
+       && !r.claude.pedidos.length, JSON.stringify(registros(r.t)));
+    ok("e fica uma nota interna do Quazar lembrando a tarefa aberta no Vantoro", notas.length === 1 && notas[0].autor === "Quazar"
+       && /tarefa de subsídio aberta no Vantoro/.test(notas[0].texto || "") && /conclua-a no Vantoro/.test(notas[0].texto || ""), JSON.stringify(notas));
+    await r.parar();
+  }
+  {
+    const r = await rodada({ finalizadoPor: "u-ana", notas: [{ id: "n0", conversa_id: "c1", autor: "Quazar", criado_em: haHoras(30),
+      texto: "Quazar: esta conversa foi finalizada, mas ainda existe uma tarefa de subsídio aberta no Vantoro para este cliente." }] });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "calada"));
+    ok("e a nota não se repete", (r.t.sb.dados.notas || []).length === 1 && !(r.t.sb.dados.fila_envio || []).length, JSON.stringify(r.t.sb.dados.notas));
+    await r.parar();
+  }
+  {
+    const r = await rodada({ finalizadoPor: null });
+    await esperaAte(() => registros(r.t).some((q) => q.status === "na_fila"));
+    ok("a conversa finalizada pela faxina do Quazar (sem pessoa) segue com o follow-up", (r.t.sb.dados.fila_envio || []).length === 1
+       && !(r.t.sb.dados.notas || []).length, JSON.stringify(registros(r.t)));
     await r.parar();
   }
 

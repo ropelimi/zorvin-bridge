@@ -1911,14 +1911,21 @@ falar sobre custas, falar sobre valores, etc."*
   cliente nos últimos 3 dias** (`equipeFalouComOCliente`,
   `QUAZAR_SUBSIDIO_DIAS_DA_EQUIPE`): calado, sem chamar a IA. A leitura que
   falha tenta de novo mais tarde;
+- **a conversa que uma PESSOA finalizou** (o atendimento de agora com
+  `finalizado_por`, e não a faxina do Quazar) **não recebe mensagem**: fica uma
+  nota interna do Quazar, uma vez a cada 30 dias, dizendo que ainda existe uma
+  tarefa de subsídio aberta no Vantoro e pedindo para concluí-la lá
+  (`finalizadaPorUmaPessoa`, `notaDaTarefaAberta`). Pedido do Rodrigo, pelo caso
+  do Dr. Jorge;
 - **as regras ganharam DINHEIRO NUNCA e LEIA A CONVERSA E INTERPRETE**: não
   escrever quando a equipe já tratou do assunto, já pediu, o cliente já disse
   que não tem ou que vai mandar, ou a conversa terminou há pouco com um
   agradecimento; e, na dúvida sobre o que a tarefa pede, não escrever.
 
 Prova: seção 172, cenas 172j (condenação, custas na determinação, guia), 172k
-(a mensagem com custas) e 172l (a equipe falou há 20 horas; e o lembrete do
-próprio Quazar, que não conta). As três guardas tiradas reprovam cinco.
+(a mensagem com custas), 172l (a equipe falou há 20 horas; e o lembrete do
+próprio Quazar, que não conta) e 172m (a finalizada por uma pessoa: a nota,
+uma vez; e a finalizada pela faxina, que segue). As guardas tiradas reprovam.
 
 **As boas práticas contra bloqueio** (os telefones são quentes, sem
 aquecimento):
