@@ -631,9 +631,17 @@ function textoDoQueNaoEAnexo(m) {
     return `👥 Convite para o grupo${nome ? ` “${nome}”` : ''}` + (legenda ? `\n${legenda}` : '');
   }
 
-  if (qual.includes('template') || qual.includes('interactive')) {
-    const corpo = textoDoModelo(c);
-    return corpo || null;
+  // OS BOTÕES DO MODELO (10/12). Pedido do Rodrigo, com a foto de um aviso
+  // de uma empresa de treinamentos: "nos enviou mensagem com um botão para
+  // ser clicado, mas o botão não apareceu no Zorvin". O corpo entrava; os
+  // botões ficavam para trás. MEDIDO no evento cru (só os nomes): o
+  // `TemplateMessage` traz `hydratedTemplate.hydratedButtons[].HydratedButton`
+  // com `QuickReplyButton.displayText`; o `NativeFlowMessage` traz
+  // `InteractiveMessage.NativeFlowMessage.buttons[].buttonParamsJSON`.
+  // Entram como na mensagem com botões: "Opções: “A” · “B”".
+  if (qual.includes('template') || qual.includes('interactive') || qual.includes('nativeflow')) {
+    const corpo = textoDoModelo(c) || (qual.includes('nativeflow') ? String((m && m.text) || '').trim() : '');
+    return comAsOpcoes(corpo, botoesDoModelo(c)) || null;
   }
 
   // ------------------------------------------------------------
@@ -696,6 +704,51 @@ function textoDosBotoes(c) {
   const texto = [String(cabecalho).trim(), corpo, rodape].filter(Boolean).join('\n');
   if (!opcoes.length) return texto;
   return (texto ? `${texto}\n\n` : '') + `Opções: ${opcoes.join(' · ')}`;
+}
+
+/** O corpo e, embaixo, as opções (a linha de `textoDosBotoes`). */
+function comAsOpcoes(texto, opcoes) {
+  if (!opcoes.length) return texto;
+  return (texto ? `${texto}\n\n` : '') + `Opções: ${opcoes.join(' · ')}`;
+}
+
+/** Os botões de um modelo ou de uma mensagem interativa, já escritos para a
+ *  bolha. O botão de resposta é o rótulo entre aspas; o de link e o de ligar
+ *  levam o endereço ou o número junto, entre parênteses: no WhatsApp eles
+ *  abrem o link ou ligam, e aqui ninguém toca neles — sem o endereço, quem
+ *  atende não saberia para onde o botão levava. Os nomes com e sem
+ *  maiúscula entram, como em `textoDoModelo`: a Uazapi muda a escrita
+ *  conforme a versão. */
+function botoesDoModelo(c) {
+  const saida = [];
+  const texto = (v) => (typeof v === 'string' && v.trim() ? v.trim() : '');
+  const juntar = (rotulo, extra) => {
+    const r = texto(rotulo);
+    const e = texto(extra);
+    if (r) saida.push(e && e !== r ? `“${r}” (${e})` : `“${r}”`);
+    else if (e) saida.push(e);
+  };
+  const ht = (c && (c.hydratedTemplate
+    || (c.templateMessage && c.templateMessage.hydratedTemplate)
+    || (c.Format && c.Format.hydratedTemplate))) || null;
+  const hidratados = ht && (ht.hydratedButtons || ht.HydratedButtons);
+  for (const b of Array.isArray(hidratados) ? hidratados : []) {
+    const h = (b && (b.HydratedButton || b.hydratedButton)) || b || {};
+    const resp = h.QuickReplyButton || h.quickReplyButton;
+    const url = h.URLButton || h.urlButton || h.UrlButton;
+    const lig = h.CallButton || h.callButton;
+    if (resp) juntar(resp.displayText || resp.DisplayText);
+    else if (url) juntar(url.displayText || url.DisplayText, url.URL || url.url);
+    else if (lig) juntar(lig.displayText || lig.DisplayText, lig.phoneNumber || lig.PhoneNumber);
+  }
+  const im = (c && (c.InteractiveMessage || c.interactiveMessage)) || c || {};
+  const nf = im.NativeFlowMessage || im.nativeFlowMessage;
+  for (const b of Array.isArray(nf && nf.buttons) ? nf.buttons : []) {
+    let par = {};
+    try { par = JSON.parse((b && b.buttonParamsJSON) || '{}') || {}; } catch (_) { par = {}; }
+    juntar(par.display_text || par.title, par.url || par.phone_number || par.copy_code);
+  }
+  return saida;
 }
 
 /** O texto de uma resposta de botão ou de lista.
