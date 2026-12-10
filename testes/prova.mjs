@@ -33889,8 +33889,9 @@ console.log("\n172. O follow-up do Quazar para o subsídio (091)");
     ok("a lista é perguntada com a régua (12 horas, até 3, 6 por hora, 40 por dia)", perguntas[0] && perguntas[0].p_horas === 12
        && perguntas[0].p_maximo === 3 && perguntas[0].p_por_hora === 6 && perguntas[0].p_por_dia === 40, JSON.stringify(perguntas[0] || {}));
     ok("e proíbem link e frase pronta (o que leva a denúncia e bloqueio)", /Não manda link nenhum/.test(sis) && /Não repete frases prontas/.test(sis));
-    ok("e mandam falar como o escritório, com a parte contrária, sem se dizer assistente virtual",
-       /Aqui é do escritório/.test(sis) && /parte contrária/.test(sis) && /NÃO diga que é assistente virtual/.test(sis)
+    ok("e mandam falar como o escritório, do processo para limpar o nome, sem a parte contrária nem se dizer assistente virtual",
+       /Aqui é do escritório/.test(sis) && /processo para limpar o seu nome/.test(sis) && /Não diga o nome da parte contrária/.test(sis)
+       && !/seu processo contra/.test(sis) && /NÃO diga que é assistente virtual/.test(sis)
        && !/assistente virtual do escritório"\)/.test(sis));
     ok("e não oferecem falar com uma pessoa no último lembrete", /sem oferecer outra pessoa/.test(sis)
        && !/se ele preferir falar com uma pessoa/.test(sis));
