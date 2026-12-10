@@ -7612,6 +7612,126 @@ app.post('/vantoro/notas/subir-tudo', soAdmin(async (req) => {
   } };
 }));
 
+// ============================================================
+//  O LEGALMAIL LÊ OS DOCUMENTOS QUE O CLIENTE MANDOU (script 092, 10/12)
+//
+//  Pedido do Rodrigo: o LegalMail precisa ler os documentos que o cliente
+//  mandou pelo WhatsApp, para o cumprimento de emendas. Decidido com ele:
+//
+//    GET /legalmail/documentos?cpf=12345678900
+//    GET /legalmail/documentos?processo=0001234-56.2025.8.05.0001
+//    Authorization: Bearer <LEGALMAIL_TOKEN>
+//
+//  - SÓ LEITURA, e só os ARQUIVOS que o CLIENTE mandou (fotos e documentos:
+//    `origem = 'contato'`, tipo imagem ou documento, com arquivo guardado), dos
+//    últimos 180 dias (`LEGALMAIL_DIAS`). Nada do texto das mensagens, nada de
+//    áudio, nada do que a equipe mandou, nada de grupo;
+//  - O CLIENTE vem do Vantoro: pelo CPF (`/clientes/cpf-existe`) ou pelo
+//    processo (a busca livre de lá, que só vale com UM cliente achado). Os
+//    contatos dele são os ligados à ficha (`vantoro_cliente_id`) e os números
+//    da ficha (com e sem o nono dígito), em todos os telefones do escritório;
+//  - SEM `LEGALMAIL_TOKEN`, a porta recusa tudo (503). A senha é comparada sem
+//    vazar tempo (`timingSafeEqual`), e há um freio de 60 pedidos por minuto;
+//  - CADA PERGUNTA FICA ANOTADA em `zorvin_legalmail_acessos` (092), sem o CPF
+//    nem o processo. No log, só números.
+// ============================================================
+const LEGALMAIL_DIAS = inteiroEntre(process.env.LEGALMAIL_DIAS, 1, 3650, 180);
+const LEGALMAIL_TETO = 300;
+const legalmailPedidos = [];
+let legalmailSemATabelaAvisado = false;
+
+function legalmailAutorizado(req) {
+  const token = String(process.env.LEGALMAIL_TOKEN || '');
+  const veio = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!token || !veio) return false;
+  const a = Buffer.from(veio), b = Buffer.from(token);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+async function anotarAcessoDoLegalMail(linha) {
+  const { error } = await supabase.from('zorvin_legalmail_acessos').insert(linha);
+  if (error && !legalmailSemATabelaAvisado) {
+    legalmailSemATabelaAvisado = true;
+    console.warn(`legalmail: não consegui anotar o acesso (${error.code || 'sem código'}) — rode sql/automaticos/092.`);
+  }
+}
+
+app.get('/legalmail/documentos', async (req, res) => {
+  if (!process.env.LEGALMAIL_TOKEN) {
+    return res.status(503).json({ ok: false, erro: 'A porta do LegalMail não está ligada (falta LEGALMAIL_TOKEN na ponte).' });
+  }
+  if (!legalmailAutorizado(req)) return res.status(401).json({ ok: false, erro: 'Senha (token) ausente ou errada.' });
+  const agora = Date.now();
+  while (legalmailPedidos.length && legalmailPedidos[0] < agora - 60000) legalmailPedidos.shift();
+  if (legalmailPedidos.length >= 60) return res.status(429).json({ ok: false, erro: 'Pedidos demais: espere um minuto.' });
+  legalmailPedidos.push(agora);
+
+  const cpf = String(req.query.cpf || '').replace(/\D/g, '');
+  const processo = String(req.query.processo || '').trim();
+  const busca = cpf ? 'cpf' : 'processo';
+  if (!cpf && !processo) return res.status(400).json({ ok: false, erro: 'Mande cpf ou processo.' });
+  if (cpf && cpf.length !== 11 && cpf.length !== 14) return res.status(400).json({ ok: false, erro: 'O CPF (ou CNPJ) precisa ter 11 (ou 14) dígitos.' });
+  if (!cpf && processo.replace(/\D/g, '').length < 10) return res.status(400).json({ ok: false, erro: 'O número do processo está incompleto.' });
+  const responder = async (status, corpo, cliente_id = null) => {
+    await anotarAcessoDoLegalMail({ busca, cliente_id, documentos: (corpo.documentos || []).length,
+      resultado: corpo.ok ? 'entregue' : String(corpo.motivo || status) }).catch(() => {});
+    res.status(status).json(corpo);
+  };
+  try {
+    // 1. O CLIENTE, no Vantoro.
+    let clienteId = null;
+    if (cpf) {
+      const r = await chamarVantoro(`/clientes/cpf-existe?cpf=${cpf}`);
+      if (r.status !== 200 || !r.corpo) return responder(502, { ok: false, motivo: 'vantoro', erro: 'O cadastro não respondeu agora. Tente de novo em alguns minutos.' });
+      clienteId = r.corpo.encontrado && r.corpo.cliente ? r.corpo.cliente.id : null;
+    } else {
+      const r = await chamarVantoro(`/clientes/buscar?q=${encodeURIComponent(processo)}&leve=1`);
+      if (r.status !== 200 || !r.corpo) return responder(502, { ok: false, motivo: 'vantoro', erro: 'O cadastro não respondeu agora. Tente de novo em alguns minutos.' });
+      const achados = Array.isArray(r.corpo.clientes) ? r.corpo.clientes : [];
+      if (achados.length > 1) return responder(409, { ok: false, motivo: 'varios', erro: 'Mais de um cliente com esse número: procure pelo CPF.' });
+      clienteId = achados.length ? achados[0].id : null;
+    }
+    if (clienteId == null) return responder(404, { ok: false, motivo: 'sem_cliente', erro: 'Nenhum cliente com esse dado no cadastro do escritório.' });
+    const rf = await chamarVantoro(`/clientes/${encodeURIComponent(clienteId)}`);
+    const ficha = rf.status === 200 && rf.corpo ? rf.corpo.cliente : null;
+    if (!ficha) return responder(502, { ok: false, motivo: 'vantoro', erro: 'O cadastro não respondeu agora. Tente de novo em alguns minutos.' }, clienteId);
+
+    // 2. OS CONTATOS: os ligados à ficha e os números dela.
+    const numeros = [...new Set(telefonesDaFicha(ficha).flatMap((t) => variantesDoNumero(t)))].filter(Boolean);
+    const [ligados, pelosNumeros] = await Promise.all([
+      supabase.from('contatos').select('id, numero').eq('vantoro_cliente_id', clienteId),
+      numeros.length ? supabase.from('contatos').select('id, numero').in('numero', numeros) : Promise.resolve({ data: [] }),
+    ]);
+    if (ligados.error || pelosNumeros.error) throw new Error((ligados.error || pelosNumeros.error).message);
+    const contatos = [...(ligados.data || []), ...(pelosNumeros.data || [])].filter((c) => !String(c.numero || '').startsWith('grupo:'));
+    const idsContatos = [...new Set(contatos.map((c) => c.id))];
+    const desde = new Date(agora - LEGALMAIL_DIAS * 86400000).toISOString();
+    const base = { ok: true, cliente: { id: clienteId, nome: ficha.nome || null }, desde, documentos: [] };
+    if (!idsContatos.length) return responder(200, base, clienteId);
+    const { data: convs, error: e1 } = await supabase.from('conversas').select('id').in('contato_id', idsContatos);
+    if (e1) throw new Error(e1.message);
+    const idsConvs = (convs || []).map((c) => c.id);
+    if (!idsConvs.length) return responder(200, base, clienteId);
+
+    // 3. OS ARQUIVOS QUE O CLIENTE MANDOU, e nada mais.
+    const { data: msgs, error: e2 } = await supabase.from('mensagens')
+      .select('id, tipo, midia_url, midia_mime, midia_nome, criado_em')
+      .in('conversa_id', idsConvs).eq('origem', 'contato').in('tipo', ['imagem', 'documento'])
+      .gte('criado_em', desde).order('criado_em', { ascending: false }).limit(LEGALMAIL_TETO + 1);
+    if (e2) throw new Error(e2.message);
+    const comArquivo = (msgs || []).filter((m) => m.midia_url && !String(m.midia_url).startsWith('data:'));
+    const documentos = comArquivo.slice(0, LEGALMAIL_TETO).map((m) => ({
+      id: m.id, data: m.criado_em, tipo: m.tipo === 'imagem' ? 'foto' : 'documento',
+      mime: m.midia_mime || null, nome: m.midia_nome || null, url: m.midia_url,
+    }));
+    console.log(`legalmail: ${documentos.length} documento(s) entregue(s) (busca por ${busca}).`);
+    return responder(200, { ...base, documentos, completo: (msgs || []).length <= LEGALMAIL_TETO }, clienteId);
+  } catch (e) {
+    console.error('legalmail:', (e && e.message) || e);
+    return responder(500, { ok: false, motivo: 'erro', erro: 'Não consegui ler os documentos agora.' });
+  }
+});
+
 // Diagnóstico rápido: a integração está configurada?
 app.get('/vantoro/status', (req, res) => {
   liberarCors(res);
