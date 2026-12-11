@@ -178,7 +178,9 @@ const COLUNAS_DO_BANCO = {
           // O ANEXO DA NOTA (script 053).
           "midia_url", "midia_tipo", "midia_mime", "midia_nome"],
   advogados: ["id", "nome", "numero", "departamento_id", "foto_url", "ativo", "token"],
-  usuarios: ["id", "login", "email", "nome", "admin", "ativo", "foto_url"],
+  usuarios: ["id", "login", "email", "nome", "admin", "ativo", "foto_url",
+             // QUEM SÓ VÊ A FILA RESTRITA (script 094).
+             "so_encaminhadas"],
   permissoes: ["id", "usuario_id", "departamento_id", "telefone_id"],
   departamentos: ["id", "nome", "slug", "cor", "ordem", "ativo"],
   // `status`, `aviso_vantoro_id` e `enviado_em` existem lá desde os avisos de
