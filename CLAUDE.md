@@ -277,6 +277,46 @@ marca vê tudo; com a marca só a conversa da fila, a nota, a etiqueta e o
 contato dela, sem poder tirá-la da fila nem mexer nas outras; a equipe vê tudo;
 rodar de novo).
 
+## Conectar o telefone pelo Zorvin — o QR Code da Uazapi (11/12)
+
+Pedido do Rodrigo: *"Para a leitura do QRCode, da Uazapi, dá para colocar essa
+opção dentro do Zorvin, para não precisarmos sair do Zorvin para fazer a
+conexão."* A tela é do painel (Departamentos e acessos → **Conexão do
+WhatsApp**, e o "Reconectar" da faixa vermelha da linha caída); quem fala com a
+Uazapi é a ponte, com a chave de cada telefone (`advogados.token`), que **nunca
+sai daqui**.
+
+| rota | quem | o quê |
+|---|---|---|
+| `GET /linha/:id/conexao` | quem administra (`soAdmin`) | pergunta `GET /instance/status` e devolve `{ estado, conectado_como }` |
+| `POST /linha/:id/conectar` | quem administra | `POST /instance/connect`: sem corpo, devolve o QR; com `{ telefone }` (10 a 13 dígitos), o código de pareamento |
+
+- **O estado é um de cinco** (`lerConexaoDaUazapi`): `conectado`, `conectando`,
+  `desconectado`, `hibernando` e `desconhecido`;
+- **o QR volta como imagem** (`qrcode`, com o `data:image/png;base64,` posto
+  quando a Uazapi manda o base64 cru) **ou como texto** (`qr_texto`, o "2@…" do
+  WhatsApp, que o painel desenha); o código, em `paircode`;
+- **a linha já conectada não pede código**: a resposta diz `conectado`, sem
+  chamar o connect (um connect numa linha de pé pode derrubar a sessão);
+- **sem QR nem código na resposta, a ponte pergunta o estado** uma vez, e devolve
+  o que vier dali;
+- **a chave recusada pela Uazapi (401/403)** vira 502 com a frase de conferir a
+  chave do telefone; o telefone que não existe, 404; o sem chave, 409;
+- **no log, só o nome da linha e o estado**: nem a chave, nem o QR, nem o código.
+
+**O formato da Uazapi não foi conferido na documentação** (docs.uazapi.com não
+abre desta sessão): a leitura é defensiva (`instance.qrcode`, `qrcode`,
+`instance.paircode`, `status.connected`…), e o primeiro teste de verdade é numa
+linha caída (Comercial, Subsídio Emenda). Se a Uazapi responder em outro
+formato, a tela diz "A Uazapi não mandou o QR Code nem o código", e a ponte é
+que se ajusta.
+
+Prova: seção 177 (as duas rotas com uma Uazapi de mentira: o QR em base64 cru e
+com o prefixo, o texto, o código com o telefone, o telefone inválido, a linha já
+conectada sem connect, a chave recusada, quem não administra e a chave fora da
+resposta e do log). A sabotagem que tira a guarda da linha conectada e a que
+tira a conferência de quem administra são pegas.
+
 ## O LegalMail lê os documentos do cliente (script 092, 10/12)
 
 Pedido do Rodrigo: o Vitor, da LegalMail, precisa ler os documentos que o

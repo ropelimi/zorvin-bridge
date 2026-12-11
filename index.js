@@ -9251,6 +9251,131 @@ app.options('/permissoes/atendente', (req, res) => { liberarCors(res); res.sendS
 app.post('/permissoes/atendente', soAdmin((req, usuario) =>
   (COM_VANTORO ? gravarAtendente(req, usuario) : gravarAtendenteDaqui(req, usuario))));
 
+// ============================================================
+//  CONECTAR O TELEFONE PELO ZORVIN — o QR Code da Uazapi (11/12)
+//
+//  Pedido do Rodrigo: "Para a leitura do QRCode, da Uazapi, dá para colocar
+//  essa opção dentro do Zorvin, para não precisarmos sair do Zorvin para fazer
+//  a conexão." Até aqui, reconectar uma linha caída era abrir o painel da
+//  Uazapi, achar a instância e ler o QR Code lá.
+//
+//  QUEM FALA COM A UAZAPI É A PONTE, porque a chave de cada telefone
+//  (`advogados.token`) é fechada para o painel (a armadilha nº 5). A chave
+//  nunca sai daqui: o painel recebe só o estado, o QR Code (a imagem) e o
+//  código de pareamento.
+//
+//  SÓ QUEM ADMINISTRA (`soAdmin`): conectar um aparelho a uma linha é dar a ele
+//  as conversas dela.
+//
+//  O FORMATO DA UAZAPI não foi lido daqui (a documentação não abre nesta
+//  sessão): `POST /instance/connect` com o cabeçalho `token` (sem `phone`,
+//  pelo QR Code; com `phone`, pelo código de pareamento) e `GET
+//  /instance/status`. A leitura da resposta procura o QR Code e o estado nos
+//  lugares em que as versões da Uazapi os põem (`lerConexaoDaUazapi`), e o
+//  que não achar é dito na tela, e não inventado.
+//
+//  A LINHA CONECTADA NÃO É TOCADA: "Conectar" pergunta o estado antes, e com
+//  a linha de pé não chama o `connect` (que poderia derrubar a sessão).
+// ============================================================
+function lerConexaoDaUazapi(corpo) {
+  const c = corpo && typeof corpo === 'object' ? corpo : {};
+  const inst = (c.instance && typeof c.instance === 'object') ? c.instance
+    : (c.data && c.data.instance && typeof c.data.instance === 'object') ? c.data.instance : {};
+  const st = (c.status && typeof c.status === 'object') ? c.status : {};
+  const texto = (v) => (typeof v === 'string' ? v.trim() : '');
+  const estadoCru = (texto(inst.status) || texto(typeof c.status === 'string' ? c.status : '')
+    || texto(c.state) || texto(st.state)).toLowerCase();
+  const conectado = st.connected === true || c.connected === true
+    || ['connected', 'open'].includes(estadoCru);
+  const logado = st.loggedIn === undefined ? (c.loggedIn === undefined ? null : c.loggedIn === true) : st.loggedIn === true;
+  let qr = texto(inst.qrcode) || texto(c.qrcode) || texto(c.data && c.data.qrcode) || texto(c.base64);
+  let qrTexto = null;
+  if (qr && !qr.startsWith('data:')) {
+    // O QR em base64 vem às vezes sem o começo de endereço; o texto cru do QR
+    // (o "2@…" do WhatsApp) não é imagem, e o painel o desenha.
+    if (/^[A-Za-z0-9+/=\s]+$/.test(qr) && qr.length > 200) qr = `data:image/png;base64,${qr.replace(/\s+/g, '')}`;
+    else { qrTexto = qr; qr = null; }
+  }
+  const paircode = texto(inst.paircode) || texto(c.paircode) || texto(c.pairingCode) || null;
+  let estado;
+  if (conectado && logado !== false) estado = 'conectado';
+  else if (estadoCru === 'hibernated') estado = 'hibernando';
+  else if (estadoCru === 'connecting' || qr || qrTexto || paircode) estado = 'conectando';
+  else if (estadoCru || st.connected === false || c.connected === false) estado = 'desconectado';
+  else estado = 'desconhecido';
+  return { estado, qrcode: qr || null, qr_texto: qrTexto, paircode,
+           conectado_como: String(inst.owner || st.jid || '').replace(/\D/g, '').slice(0, 15) || null };
+}
+
+async function linhaParaConectar(id) {
+  const { data: linha, error } = await supabase.from('advogados')
+    .select('id, nome, numero, token, servidor, ativo').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!linha) return { falha: { status: 404, corpo: { ok: false, erro: 'Não achei este telefone.' } } };
+  if (!linha.token || !linha.servidor) {
+    return { falha: { status: 409, corpo: { ok: false,
+      erro: `O telefone ${linha.nome || ''} não tem a chave da Uazapi cadastrada no Zorvin.`.replace('  ', ' ') } } };
+  }
+  return { linha };
+}
+
+async function perguntarAUazapi(linha, caminho, opcoes = {}) {
+  const servidor = String(linha.servidor).trim().replace(/\/+$/, '');
+  const resp = await fetchComTimeout(`${servidor}${caminho}`, {
+    ...opcoes,
+    headers: { token: linha.token, Accept: 'application/json',
+      ...(opcoes.body ? { 'Content-Type': 'application/json' } : {}) },
+  }, 20000);
+  let corpo = null;
+  try { corpo = await resp.json(); } catch (_) { corpo = null; }
+  if (resp.status === 401 || resp.status === 403) {
+    return { falha: { status: 502, corpo: { ok: false,
+      erro: `A Uazapi recusou a chave do telefone ${linha.nome} (${resp.status}). Confira o token dele no painel da Uazapi.` } } };
+  }
+  if (!resp.ok) {
+    const motivo = corpo && (corpo.error || corpo.message) ? `: ${String(corpo.error || corpo.message).slice(0, 160)}` : '';
+    return { falha: { status: 502, corpo: { ok: false,
+      erro: `A Uazapi respondeu ${resp.status} ao telefone ${linha.nome}${motivo}.` } } };
+  }
+  return { conexao: lerConexaoDaUazapi(corpo) };
+}
+
+function respostaDaConexao(linha, conexao) {
+  return { status: 200, corpo: { ok: true, id: linha.id, nome: linha.nome, numero: linha.numero, ...conexao } };
+}
+
+app.options('/linha/:id/conexao', (req, res) => { liberarCors(res); res.sendStatus(204); });
+app.get('/linha/:id/conexao', soAdmin(async (req) => {
+  const { linha, falha } = await linhaParaConectar(req.params.id);
+  if (falha) return falha;
+  const r = await perguntarAUazapi(linha, '/instance/status');
+  if (r.falha) return r.falha;
+  return respostaDaConexao(linha, r.conexao);
+}));
+
+app.options('/linha/:id/conectar', (req, res) => { liberarCors(res); res.sendStatus(204); });
+app.post('/linha/:id/conectar', soAdmin(async (req) => {
+  const { linha, falha } = await linhaParaConectar(req.params.id);
+  if (falha) return falha;
+  const antes = await perguntarAUazapi(linha, '/instance/status');
+  if (antes.falha) return antes.falha;
+  if (antes.conexao.estado === 'conectado') return respostaDaConexao(linha, antes.conexao);
+  const telefone = String((req.body && req.body.telefone) || '').replace(/\D/g, '');
+  if (telefone && (telefone.length < 10 || telefone.length > 13)) {
+    return { status: 400, corpo: { ok: false, erro: 'O número para o código tem de ter o DDD (ex.: 5511999998888).' } };
+  }
+  const r = await perguntarAUazapi(linha, '/instance/connect', {
+    method: 'POST', body: JSON.stringify(telefone ? { phone: telefone } : {}) });
+  if (r.falha) return r.falha;
+  let conexao = r.conexao;
+  if (!conexao.qrcode && !conexao.qr_texto && !conexao.paircode && conexao.estado !== 'conectado') {
+    const depois = await perguntarAUazapi(linha, '/instance/status');
+    if (!depois.falha) conexao = depois.conexao;
+  }
+  console.log(`conexão: ${linha.nome} pediu para conectar (${telefone ? 'código' : 'QR Code'}); estado ${conexao.estado}`);
+  return respostaDaConexao(linha, conexao);
+}));
+
 
 // ============================================================
 //  JUNTAR DUAS CONVERSAS À MÃO
