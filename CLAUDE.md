@@ -229,7 +229,11 @@ chega** vem pela identidade nova (`mentionedJID` com `@lid`, medido: as 41 dos
 (`nomesNasMencoes`). Sem a tabela, a lista para até reiniciar, com uma linha
 no log.
 
-Prova: seção 175 (o grupo assinado com a menção em número e `mentions`, o
+**A menção na legenda de um anexo (11/12)**: o painel passou a mandar
+`mencoes` também na foto, no vídeo e no documento, e o `/send/media` leva
+`mentions` como o texto (a legenda já saía com "@<número>").
+
+Prova: seção 175 (o grupo assinado com a menção em número e `mentions`, a foto com a menção na legenda, o
 Comercial sem assinar, o Acordos assinando, o Quazar e a mensagem sem autor
 sem assinar, o anexo sem legenda, o texto guardado como foi escrito, o
 participante anotado, o "@lid" virando o nome, e sem o 093).
