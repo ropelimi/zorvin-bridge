@@ -234,6 +234,49 @@ Comercial sem assinar, o Acordos assinando, o Quazar e a mensagem sem autor
 sem assinar, o anexo sem legenda, o texto guardado como foi escrito, o
 participante anotado, o "@lid" virando o nome, e sem o 093).
 
+## A fila restrita: o núcleo da UNG (script 094, 10/12)
+
+Pedido do Caio (UNG), repassado pelo Rodrigo com um áudio: os clientes
+qualificados vão para uma área do **núcleo**, cujas pessoas só finalizam a
+matrícula (pedem documentos, mandam o boleto) e **veem só as conversas que a
+equipe passou para elas**, com o histórico inteiro. Decidido com o Rodrigo: uma
+**fila** (o botão "Passar para o núcleo", e qualquer pessoa do núcleo assume);
+a equipe da captação **continua vendo tudo**; e o **Quazar para** de responder
+sozinho nas conversas passadas.
+
+**Genérico e desligado por padrão**: o recurso só existe com o nome da fila no
+banco (`zorvin_palavras.nome_da_fila_restrita`). O escritório não tem nome, e
+nada muda para ele.
+
+`sql/automaticos/094-a-fila-restrita.sql`:
+
+| peça | o quê |
+|---|---|
+| `zorvin_palavras.nome_da_fila_restrita` | o nome ("núcleo"); nulo = o recurso não existe |
+| `conversas.encaminhada_em`, `encaminhada_por` | a conversa está na fila, desde quando e por quem |
+| `usuarios.so_encaminhadas` | a pessoa só vê a fila (padrão falso) |
+| `zorvin_so_encaminhadas()` | lê a marca de quem entrou (`security definer`, só de quem entrou) |
+| regras RESTRITIVAS | em `conversas` (ler e mudar: quem só vê a fila não vê, nem tira da fila, o que está fora dela), e em `notas`, `conversa_tags`, `zorvin_tratamentos`, `alteracoes` e `contatos`, que têm leitura aberta. `mensagens`, `fila_envio`, atendimentos e tarefas já leem pela regra de `conversas` |
+
+- **A conferência faz de alguém da equipe uma pessoa do núcleo, numa transação
+  desfeita no fim**, e conta, no papel de quem entrou, as conversas fora da fila
+  que ela veria: tem de dar zero.
+- **A ponte**: as três rodadas do Quazar que falam com o cliente (a noite, o
+  dia e quem espera) tiram da vez as conversas passadas (`semAsDaFilaRestrita`).
+  Sem a coluna, a lista passa como veio; a leitura que falha pula a volta.
+- **A aba Atendentes (sem Vantoro)** ganhou a chave "Só vê as conversas do
+  núcleo" (`so_encaminhadas` em `/permissoes/atendente`), e a lista diz a marca
+  de cada um (`lerAEquipeDaqui`, que lê de novo sem a coluna num banco sem o 094).
+
+**Ligar numa instalação** (pelo conector): `update zorvin_palavras set
+nome_da_fila_restrita = 'núcleo' where true;`, e a chave de cada pessoa do
+núcleo pela tela.
+
+Prova: seção 176, num Postgres de verdade (o banco limpo; a conferência; sem a
+marca vê tudo; com a marca só a conversa da fila, a nota, a etiqueta e o
+contato dela, sem poder tirá-la da fila nem mexer nas outras; a equipe vê tudo;
+rodar de novo).
+
 ## O LegalMail lê os documentos do cliente (script 092, 10/12)
 
 Pedido do Rodrigo: o Vitor, da LegalMail, precisa ler os documentos que o
