@@ -11990,11 +11990,27 @@ app.get('/copiloto/estado', (req, res) => {
              voz_pronta: vozPronta() });
 });
 
+// QUEM SÓ VÊ A FILA RESTRITA NÃO USA O QUAZAR (11/12). Pedido da UNG: o
+// núcleo só finaliza a matrícula, sem o assistente. O painel esconde os
+// botões; esta é a segunda guarda, para o pedido feito por fora da tela.
+// Sem a coluna do 094, ninguém é do núcleo. A leitura que falha deixa passar:
+// não saber não pode tirar o Quazar da equipe inteira.
+async function soVeAFila(usuario) {
+  if (!usuario || !usuario.id) return false;
+  const { data, error } = await supabase.from('usuarios').select('so_encaminhadas')
+    .eq('id', usuario.id).maybeSingle();
+  if (error) return false;
+  return Boolean(data && data.so_encaminhadas === true);
+}
+const FRASE_DO_NUCLEO_SEM_QUAZAR =
+  `O ${NOME_DO_ASSISTENTE} não está disponível para quem só vê as conversas passadas pela equipe.`;
+
 app.post('/copiloto/sugerir', async (req, res) => {
   liberarCors(res);
   try {
     const usuario = await exigirLogin(req, res);
     if (!usuario) return;
+    if (await soVeAFila(usuario)) return res.status(403).json({ ok: false, erro: FRASE_DO_NUCLEO_SEM_QUAZAR });
     const conversaId = String((req.body && req.body.conversa_id) || '').trim();
     if (!conversaId) return res.status(400).json({ ok: false, erro: 'Informe a conversa.' });
     if (!process.env.ANTHROPIC_API_KEY) {
@@ -12028,6 +12044,7 @@ app.post('/copiloto/ajustar', async (req, res) => {
   try {
     const usuario = await exigirLogin(req, res);
     if (!usuario) return;
+    if (await soVeAFila(usuario)) return res.status(403).json({ ok: false, erro: FRASE_DO_NUCLEO_SEM_QUAZAR });
     const conversaId = String((req.body && req.body.conversa_id) || '').trim();
     const pedido = String((req.body && req.body.pedido) || '').trim();
     const mensagemDeAgora = String((req.body && req.body.sugestao) || '').trim();
@@ -12177,6 +12194,7 @@ app.post('/copiloto/melhorar', async (req, res) => {
   try {
     const usuario = await exigirLogin(req, res);
     if (!usuario) return;
+    if (await soVeAFila(usuario)) return res.status(403).json({ ok: false, erro: FRASE_DO_NUCLEO_SEM_QUAZAR });
     const conversaId = String((req.body && req.body.conversa_id) || '').trim();
     const texto = String((req.body && req.body.texto) || '').trim();
     if (!conversaId) return res.status(400).json({ ok: false, erro: 'Informe a conversa.' });
@@ -12249,6 +12267,7 @@ app.post('/copiloto/ouvir', async (req, res) => {
   try {
     const usuario = await exigirLogin(req, res);
     if (!usuario) return;
+    if (await soVeAFila(usuario)) return res.status(403).json({ ok: false, erro: FRASE_DO_NUCLEO_SEM_QUAZAR });
     if (!process.env.GROQ_API_KEY) {
       return res.status(503).json({ ok: false, erro:
         'O pedido por áudio ainda não está ligado: falta a variável GROQ_API_KEY na Render (serviço da ponte). Escreva o pedido.' });
@@ -12527,7 +12546,8 @@ app.post('/copiloto/voz/escolher', rotaDaVoz(async (req, usuario) => {
 
 /** O QUAZAR LÊ UM TEXTO (o resumo da conversa). Qualquer pessoa entrada pede;
  *  a fala volta em mp3. O mesmo texto ouvido de novo sai da memória. */
-app.post('/copiloto/voz/falar', rotaDaVoz(async (req) => {
+app.post('/copiloto/voz/falar', rotaDaVoz(async (req, usuario) => {
+  if (await soVeAFila(usuario)) return { status: 403, corpo: { ok: false, erro: FRASE_DO_NUCLEO_SEM_QUAZAR } };
   if (!vozLigada()) return { status: 503, corpo: { ok: false, erro: SEM_A_CHAVE_DA_VOZ } };
   const bruto = String((req.body && req.body.texto) || '');
   if (bruto.length > VOZ_TETO_TEXTO) {
@@ -14902,6 +14922,7 @@ app.post('/copiloto/resumir', async (req, res) => {
   try {
     const usuario = await exigirLogin(req, res);
     if (!usuario) return;
+    if (await soVeAFila(usuario)) return res.status(403).json({ ok: false, erro: FRASE_DO_NUCLEO_SEM_QUAZAR });
     const conversaId = String((req.body && req.body.conversa_id) || '').trim();
     if (!conversaId) return res.status(400).json({ ok: false, erro: 'Informe a conversa.' });
     if (!process.env.ANTHROPIC_API_KEY) {

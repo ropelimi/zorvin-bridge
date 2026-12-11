@@ -34724,5 +34724,64 @@ console.log("\n177. Conectar o telefone pelo Zorvin — o QR Code da Uazapi");
   } finally { uaz.close(); }
 }
 
+// ============================================================
+// 178. QUEM SÓ VÊ A FILA RESTRITA NÃO USA O QUAZAR (11/12)
+//    Pedido do Rodrigo: o núcleo da UNG não tem o Quazar. O painel esconde os
+//    botões; a ponte recusa o pedido feito por fora da tela, nas seis rotas,
+//    e sem ir à IA. Quem não é do núcleo continua usando (o contraste).
+// ============================================================
+console.log("\n178. Quem só vê a fila restrita não usa o Quazar");
+{
+  const pedidosIA = [];
+  const claude = http.createServer(async (req, res) => {
+    for await (const _ of req) { /* lê */ }
+    pedidosIA.push(1);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ id: "m", type: "message", role: "assistant", content: [{ type: "text", text: "Bom dia!" }],
+      stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }));
+  });
+  await new Promise((r) => claude.listen(0, "127.0.0.1", r));
+  const tab = (so) => ({
+    usuarios: [{ id: "u1", login: "rodrigo", nome: "Rodrigo", admin: false, ativo: true, so_encaminhadas: so }],
+    contatos: [{ id: "k1", numero: "5511999998888", nome: "Cliente" }],
+    conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1" }],
+    mensagens: [{ id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Oi", criado_em: new Date().toISOString() }],
+    zorvin_copiloto: [{ id: true, instrucoes: "MANUAL" }],
+    zorvin_sugestoes: [],
+  });
+  const post = (t, rota, corpo) => fetch(`http://127.0.0.1:${t.porta}${rota}`, {
+    method: "POST", headers: { Authorization: "Bearer jwt-bom", "Content-Type": "application/json" }, body: JSON.stringify(corpo),
+  }).then(async (r) => ({ status: r.status, corpo: await r.json().catch(() => null) })).catch((e) => ({ status: 0, corpo: { erro: e.message } }));
+  const env = { ANTHROPIC_API_KEY: "sk-ant-de-mentira", ANTHROPIC_API_URL: `http://127.0.0.1:${claude.address().port}`,
+                GROQ_API_KEY: "gsk-de-mentira", ELEVENLABS_API_KEY: "el-de-mentira" };
+  const ROTAS = [
+    ["/copiloto/sugerir", { conversa_id: "c1" }],
+    ["/copiloto/ajustar", { conversa_id: "c1", pedido: "mais curto", mensagem: "Oi" }],
+    ["/copiloto/melhorar", { conversa_id: "c1", texto: "bom dia" }],
+    ["/copiloto/resumir", { conversa_id: "c1" }],
+    ["/copiloto/ouvir", { audio: "AAAA", mime: "audio/webm" }],
+    ["/copiloto/voz/falar", { texto: "Resumo" }],
+  ];
+  try {
+    {
+      const t = await subirTudo(env, { tabelas: tab(true) });
+      try {
+        for (const [rota, corpo] of ROTAS) {
+          const r = await post(t, rota, corpo);
+          ok(`178a quem só vê a fila recebe "não" em ${rota}`, r.status === 403 && /não está disponível/.test((r.corpo && r.corpo.erro) || ""), JSON.stringify(r));
+        }
+        ok("178b e nada foi à IA", pedidosIA.length === 0, `${pedidosIA.length} idas`);
+      } finally { await t.parar(); }
+    }
+    {
+      const t = await subirTudo(env, { tabelas: tab(false) });
+      try {
+        const r = await post(t, "/copiloto/sugerir", { conversa_id: "c1" });
+        ok("178c quem não é do núcleo continua usando o Quazar (o contraste)", r.status === 200 && r.corpo && r.corpo.sugestao, JSON.stringify(r).slice(0, 200));
+      } finally { await t.parar(); }
+    }
+  } finally { claude.close(); }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);

@@ -272,6 +272,13 @@ nada muda para ele.
 nome_da_fila_restrita = 'núcleo' where true;`, e a chave de cada pessoa do
 núcleo pela tela.
 
+**Quem é do núcleo não usa o Quazar (11/12)**, pedido do Rodrigo: o painel
+esconde os botões, e a ponte recusa (403) as seis rotas do assistente
+(`/copiloto/sugerir`, `ajustar`, `melhorar`, `resumir`, `ouvir` e
+`voz/falar`) a quem tem `usuarios.so_encaminhadas` (`soVeAFila`), sem ir à IA.
+A leitura que falha deixa passar: não saber não tira o Quazar da equipe.
+Prova: seção 178.
+
 Prova: seção 176, num Postgres de verdade (o banco limpo; a conferência; sem a
 marca vê tudo; com a marca só a conversa da fila, a nota, a etiqueta e o
 contato dela, sem poder tirá-la da fila nem mexer nas outras; a equipe vê tudo;
