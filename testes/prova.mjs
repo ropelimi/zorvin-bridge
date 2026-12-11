@@ -34644,5 +34644,85 @@ console.log("\n175. A assinatura e as menções (093)");
   }
 }
 
+console.log("\n177. Conectar o telefone pelo Zorvin — o QR Code da Uazapi");
+{
+  // Uma Uazapi de mentira: cada telefone (pelo token) tem o seu estado.
+  const pedidos = [];
+  const estados = {};
+  const QR = "data:image/png;base64," + "A".repeat(400);
+  const uaz = http.createServer(async (req, res) => {
+    let corpo = ""; for await (const p of req) corpo += p;
+    let json = null; try { json = JSON.parse(corpo); } catch (_) { /* nulo */ }
+    const token = req.headers.token;
+    pedidos.push({ metodo: req.method, caminho: req.url, token, corpo: json });
+    const e = estados[token] || "desconectado";
+    res.writeHead(e === "recusa" ? 401 : 200, { "Content-Type": "application/json" });
+    if (e === "recusa") return res.end(JSON.stringify({ error: "invalid token" }));
+    if (req.url === "/instance/status") {
+      if (e === "conectado") return res.end(JSON.stringify({ instance: { status: "connected", owner: "5567900000001" }, status: { connected: true, loggedIn: true, jid: "5567900000001@s.whatsapp.net" } }));
+      if (e === "qr-cru") return res.end(JSON.stringify({ instance: { status: "connecting", qrcode: "A".repeat(400) }, status: { connected: false } }));
+      return res.end(JSON.stringify({ instance: { status: "disconnected" }, status: { connected: false, loggedIn: false } }));
+    }
+    if (req.url === "/instance/connect") {
+      if (json && json.phone) return res.end(JSON.stringify({ instance: { status: "connecting", paircode: "ABCD-1234" } }));
+      return res.end(JSON.stringify({ instance: { status: "connecting", qrcode: QR } }));
+    }
+    res.end("{}");
+  });
+  await new Promise((r) => uaz.listen(0, "127.0.0.1", r));
+  const SERV = `http://127.0.0.1:${uaz.address().port}`;
+  const linha = (id, token) => ({ ...TELEFONE, id, nome: `Linha ${id}`, token, servidor: SERV });
+  const tabelas = (admin) => ({
+    advogados: [linha("l-ok", "tok-ok"), linha("l-caiu", "tok-caiu"), linha("l-cru", "tok-cru"),
+                linha("l-recusa", "tok-recusa"), { ...TELEFONE, id: "l-sem", nome: "Sem chave", token: null, servidor: null }],
+    usuarios: [{ id: "u1", admin, ativo: true, nome: "Rodrigo" }],
+  });
+  estados["tok-ok"] = "conectado"; estados["tok-caiu"] = "desconectado"; estados["tok-cru"] = "qr-cru"; estados["tok-recusa"] = "recusa";
+  const chamar = (t, metodo, caminho, corpo) => fetch(`http://127.0.0.1:${t.porta}${caminho}`, { method: metodo,
+    headers: { Authorization: "Bearer jwt-bom", "Content-Type": "application/json" }, body: corpo ? JSON.stringify(corpo) : undefined })
+    .then(async (r) => ({ status: r.status, corpo: await r.json().catch(() => null) })).catch((e) => ({ status: 0, corpo: { erro: e.message } }));
+  try {
+    {
+      const t = await subirTudo({}, { tabelas: tabelas(false) });
+      try {
+        const r = await chamar(t, "GET", "/linha/l-caiu/conexao");
+        ok("177a quem não administra não vê a conexão", r.status === 403, JSON.stringify(r));
+        const c = await chamar(t, "POST", "/linha/l-caiu/conectar", {});
+        ok("…nem conecta", c.status === 403 && !pedidos.some((p) => p.caminho === "/instance/connect"), JSON.stringify(c));
+      } finally { await t.parar(); }
+    }
+    const t = await subirTudo({}, { tabelas: tabelas(true) });
+    try {
+      let r = await chamar(t, "GET", "/linha/l-ok/conexao");
+      ok("177b a linha de pé diz conectado", r.status === 200 && r.corpo.estado === "conectado" && r.corpo.conectado_como === "5567900000001", JSON.stringify(r.corpo));
+      ok("…e a chave da Uazapi não sai da ponte", !JSON.stringify(r.corpo).includes("tok-ok"), JSON.stringify(r.corpo));
+      ok("…a pergunta vai com o token no cabeçalho", pedidos.some((p) => p.caminho === "/instance/status" && p.token === "tok-ok"), JSON.stringify(pedidos));
+      pedidos.length = 0;
+      r = await chamar(t, "POST", "/linha/l-ok/conectar", {});
+      ok("177c conectar a linha de pé não chama o connect", r.corpo.estado === "conectado" && !pedidos.some((p) => p.caminho === "/instance/connect"), JSON.stringify(pedidos));
+      pedidos.length = 0;
+      r = await chamar(t, "POST", "/linha/l-caiu/conectar", {});
+      const con = pedidos.find((p) => p.caminho === "/instance/connect");
+      ok("177d a linha caída pede o connect, sem phone", con && con.metodo === "POST" && con.token === "tok-caiu" && !(con.corpo && con.corpo.phone), JSON.stringify(pedidos));
+      ok("…e devolve o QR Code como imagem", r.status === 200 && r.corpo.estado === "conectando" && r.corpo.qrcode === QR, JSON.stringify(r.corpo).slice(0, 200));
+      pedidos.length = 0;
+      r = await chamar(t, "POST", "/linha/l-caiu/conectar", { telefone: "(67) 90000-0001" });
+      const conTel = pedidos.find((p) => p.caminho === "/instance/connect");
+      ok("177e com o número, pede o código de pareamento", conTel && conTel.corpo && conTel.corpo.phone === "67900000001" && r.corpo.paircode === "ABCD-1234", JSON.stringify({ conTel, c: r.corpo }));
+      r = await chamar(t, "POST", "/linha/l-caiu/conectar", { telefone: "123" });
+      ok("…o número curto é recusado", r.status === 400, JSON.stringify(r));
+      r = await chamar(t, "GET", "/linha/l-cru/conexao");
+      ok("177f o QR em base64 sem o começo vira imagem", r.corpo.qrcode === "data:image/png;base64," + "A".repeat(400), JSON.stringify(r.corpo).slice(0, 120));
+      r = await chamar(t, "GET", "/linha/l-recusa/conexao");
+      ok("177g a chave recusada é dita", r.status === 502 && /recusou a chave/.test(r.corpo.erro), JSON.stringify(r.corpo));
+      r = await chamar(t, "GET", "/linha/l-sem/conexao");
+      ok("177h o telefone sem a chave é dito", r.status === 409 && /não tem a chave/.test(r.corpo.erro), JSON.stringify(r.corpo));
+      r = await chamar(t, "GET", "/linha/nao-existe/conexao");
+      ok("…e o que não existe também", r.status === 404, JSON.stringify(r.corpo));
+      ok("177i o log não leva o QR Code nem a chave", !/tok-caiu|AAAAAAAAAA/.test(t.registro.join("")), t.registro.join("").slice(-300));
+    } finally { await t.parar(); }
+  } finally { uaz.close(); }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
