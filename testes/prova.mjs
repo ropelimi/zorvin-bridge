@@ -34455,10 +34455,12 @@ console.log("\n175. A assinatura e as menções (093)");
     item(4, "c1", { texto: "MSG-QUAZAR", pelo_quazar: true }),
     item(5, "c3", { tipo: "documento", texto: "", midia_url: "https://exemplo.supabase.co/storage/v1/object/public/anexos/x.pdf", midia_mime: "application/pdf", midia_nome: "x.pdf" }),
     item(6, "c1", { texto: "MSG-SEM-AUTOR", enviado_por: "WhatsApp", enviado_por_id: null }),
+    item(7, "c1", { tipo: "imagem", texto: "Pauta @Eduarda Chirov", midia_url: "https://exemplo.supabase.co/storage/v1/object/public/anexos/p.jpg", midia_mime: "image/jpeg",
+      mencoes: [{ numero: "5511988887777", nome: "Eduarda Chirov" }] }),
   );
   await fetch(`http://127.0.0.1:${t.porta}/ping`);
   const sairam = () => t.uaz.recebidas.filter((c) => /\/send\//.test(c.caminho));
-  for (let i = 0; i < 40 && sairam().length < 6; i++) await espera(250);
+  for (let i = 0; i < 40 && sairam().length < 7; i++) await espera(250);
   const de = (re) => sairam().find((c) => re.test(JSON.stringify(c.corpo)));
   const g = de(/tudo bem/);
   ok("175a no grupo, a mensagem sai assinada (em negrito), com a menção em número", g && g.corpo.text === "*Rodrigo Sousa:*\nOi @5511988887777, tudo bem? @Eduarda", JSON.stringify(g && g.corpo));
@@ -34469,8 +34471,12 @@ console.log("\n175. A assinatura e as menções (093)");
   ok("175c no Acordos, toda conversa assina", ac && ac.corpo.text === "*Rodrigo Sousa:*\nMSG-ACORDOS", JSON.stringify(ac && ac.corpo));
   const qz = de(/MSG-QUAZAR/);
   ok("175d o Quazar não assina", qz && qz.corpo.text === "MSG-QUAZAR", JSON.stringify(qz && qz.corpo));
-  const doc = sairam().find((c) => /send\/media/.test(c.caminho));
+  const doc = sairam().find((c) => /send\/media/.test(c.caminho) && !/Pauta/.test(JSON.stringify(c.corpo)));
   ok("175e o anexo sem legenda ganha o nome sozinho", doc && doc.corpo.text === "*Rodrigo Sousa*", JSON.stringify(doc && doc.corpo));
+  const leg = sairam().find((c) => /send\/media/.test(c.caminho) && /Pauta/.test(JSON.stringify(c.corpo)));
+  ok("175e-bis a menção na legenda de uma foto no grupo: o número no texto, e em `mentions`", leg
+     && leg.corpo.text === "*Rodrigo Sousa:*\nPauta @5511988887777" && leg.corpo.mentions === "5511988887777", JSON.stringify(leg && leg.corpo));
+  ok("e o anexo sem menção não leva `mentions`", doc && !doc.corpo.mentions, JSON.stringify(doc && doc.corpo));
   const sa = de(/MSG-SEM-AUTOR/);
   ok("175f a mensagem sem autor do painel não assina", sa && sa.corpo.text === "MSG-SEM-AUTOR", JSON.stringify(sa && sa.corpo));
   const linha1 = t.sb.dados.fila_envio.find((f) => f.id === 1);

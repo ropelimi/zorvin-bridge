@@ -5797,6 +5797,9 @@ async function processarFilaDeEnvio() {
             const corpoM = { number: numeroDestino, type: tipoUaz, file: fileParam, text: sai.texto };
             if (item.midia_nome) corpoM.docName = item.midia_nome;
             if (item.responder_id_uazapi) corpoM.replyid = item.responder_id_uazapi;
+            // A MENÇÃO NA LEGENDA (11/12): o "@" escrito na legenda de um
+            // anexo marca a pessoa, como no texto.
+            if (sai.mencoes.length) corpoM.mentions = sai.mencoes.join(',');
             console.log(`Enviando mídia (${tipoUaz}) via ${via} para ${numeroDestino}.`);
             return fetchComTimeout(`${servidor}/send/media`, {
               method: 'POST',
