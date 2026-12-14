@@ -362,7 +362,26 @@ mensagem, nenhum áudio, nada que a equipe mandou.
   processo**. Só a ponte alcança a tabela. Sem ela, um aviso no log, e a porta
   responde assim mesmo. O log diz só quantos e o tipo da busca.
 
-Prova: seção 174 (a senha, o CPF com os dois contatos, o processo, os dois
+**E pelo dia (14/12).** Pedido do Victor (LegalMail): a LEA lê todo dia os
+documentos que chegaram no dia anterior e os salva no Advbox. Aprovado pelo
+Rodrigo, **só com os clientes que têm ficha no Vantoro**:
+`GET /legalmail/documentos?data=AAAA-MM-DD` (o dia de Brasília, -03:00), com a
+mesma senha. Devolve `{ok, data, desde, ate, completo, documentos:[{id, data,
+tipo, mime, nome, url, cliente:{id, nome}}]}`.
+
+- **o cliente é o da ficha ligada ao contato** (`vantoro_cliente_id`, e o nome
+  é `vantoro_nome`); o contato sem ficha e o grupo ficam de fora. Nenhuma ida ao
+  Vantoro;
+- **as mesmas regras**: só o que o cliente mandou, foto ou documento com arquivo,
+  sem texto nem áudio; até 1000 por dia (`completo` falso quando cortou);
+- **a data errada, a do futuro e a de fora dos 180 dias**: 400;
+- **a pergunta fica anotada** com `busca = 'data'` (script 095, que abre a regra
+  do tipo da busca). Num banco sem o 095, só a anotação falha (um aviso no log),
+  e a resposta sai assim mesmo;
+- **medido em 14/12, só contando:** num dia útil chegam de 45 a 85 documentos de
+  clientes, uns 90% de contatos com ficha.
+
+Prova: seção 174 (a senha, o CPF com os dois contatos, o dia (174i a 174k: só os com ficha, sem o grupo, o dia de Brasília nas duas pontas, as datas recusadas, a anotação), o processo, os dois
 clientes, o não achado, o CPF incompleto, a anotação sem o CPF e sem a senha
 na ponte). A sabotagem que tira o filtro do cliente e o do grupo é pega por 3.
 

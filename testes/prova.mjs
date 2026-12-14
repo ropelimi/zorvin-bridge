@@ -31645,7 +31645,9 @@ console.log("\n154. O cliente que mandou o nome e o CPF é vinculado sozinho —
       contatos: [{ id: "k1", numero: "5571988880001", nome: "Mãe" }, { id: "k2", numero: "5571988880002", vantoro_cliente_id: 5 },
                  { id: "k3", numero: "grupo:abc" }, { id: "k4", numero: "5571988880004" }],
       conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1" }, { id: "c2", advogado_id: TELEFONE.id, contato_id: "k2" },
-                  { id: "c3", advogado_id: TELEFONE.id, contato_id: "k3" }, { id: "c4", advogado_id: TELEFONE.id, contato_id: "k4" }],
+                  { id: "c3", advogado_id: TELEFONE.id, contato_id: "k3" }, { id: "c4", advogado_id: TELEFONE.id, contato_id: "k4" },
+                { id: "c5", advogado_id: TELEFONE.id, contato_id: "k5" }, { id: "c6", advogado_id: TELEFONE.id, contato_id: "k6" },
+                { id: "c7", advogado_id: TELEFONE.id, contato_id: "k7" }],
       mensagens: [msg("c1-1", "c1", "contato", "Ana Outra Pessoa 123.456.789-09", haMin(10)),
                   msg("c2-1", "c2", "contato", "José da Prova Santos 123.456.789-09", haMin(10)),
                   msg("c3-1", "c3", "contato", "José da Prova Santos 123.456.789-09", haMin(10)),
@@ -34366,14 +34368,21 @@ console.log("\n174. O LegalMail lê os documentos que o cliente mandou (092)");
     srv.listen(0, "127.0.0.1", () => ok_({ url: `http://127.0.0.1:${srv.address().port}`, parar: () => new Promise((r) => srv.close(r)) }));
   });
   const dia = (d) => new Date(Date.now() - d * 86400000).toISOString();
+  const HOJE_BR = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  const ONTEM_BR = new Date(Date.parse(`${HOJE_BR}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
   const U = (n) => `https://exemplo.supabase.co/storage/v1/object/public/anexos/recebidos/${n}`;
   const tabelas = {
     contatos: [{ id: "k1", numero: "5571988881149", vantoro_cliente_id: 88 },
                { id: "k2", numero: "5571988882249" },
                { id: "k3", numero: "grupo:123", vantoro_cliente_id: 88 },
-               { id: "k4", numero: "5571977770000", vantoro_cliente_id: 99 }],
+               { id: "k4", numero: "5571977770000", vantoro_cliente_id: 99, vantoro_nome: "JOSE DO DIA" },
+               { id: "k5", numero: "5571966660000", vantoro_cliente_id: 77, vantoro_nome: "ANA DO DIA" },
+               { id: "k6", numero: "5571955550000" },
+               { id: "k7", numero: "grupo:456", vantoro_cliente_id: 77 }],
     conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1" }, { id: "c2", advogado_id: TELEFONE.id, contato_id: "k2" },
-                { id: "c3", advogado_id: TELEFONE.id, contato_id: "k3" }, { id: "c4", advogado_id: TELEFONE.id, contato_id: "k4" }],
+                { id: "c3", advogado_id: TELEFONE.id, contato_id: "k3" }, { id: "c4", advogado_id: TELEFONE.id, contato_id: "k4" },
+                { id: "c5", advogado_id: TELEFONE.id, contato_id: "k5" }, { id: "c6", advogado_id: TELEFONE.id, contato_id: "k6" },
+                { id: "c7", advogado_id: TELEFONE.id, contato_id: "k7" }],
     mensagens: [
       { id: "d1", conversa_id: "c1", origem: "contato", tipo: "documento", texto: "TEXTO-DO-CLIENTE", midia_url: U("d1.pdf"), midia_mime: "application/pdf", midia_nome: "RG.pdf", criado_em: dia(2) },
       { id: "d2", conversa_id: "c2", origem: "contato", tipo: "imagem", midia_url: U("d2.jpg"), midia_mime: "image/jpeg", criado_em: dia(5) },
@@ -34383,8 +34392,17 @@ console.log("\n174. O LegalMail lê os documentos que o cliente mandou (092)");
       { id: "x4", conversa_id: "c1", origem: "contato", tipo: "documento", midia_url: U("x4.pdf"), criado_em: dia(200) },
       { id: "x5", conversa_id: "c1", origem: "contato", tipo: "imagem", midia_url: "data:image/jpeg;base64,AAA", criado_em: dia(1) },
       { id: "x6", conversa_id: "c3", origem: "contato", tipo: "documento", midia_url: U("x6.pdf"), criado_em: dia(1) },
-      { id: "x7", conversa_id: "c4", origem: "contato", tipo: "documento", midia_url: U("x7.pdf"), criado_em: dia(1) },
+      { id: "x7", conversa_id: "c4", origem: "contato", tipo: "documento", midia_url: U("x7.pdf"), criado_em: dia(3) },
       { id: "x8", conversa_id: "c1", origem: "contato", tipo: "documento", midia_url: null, criado_em: dia(1) },
+      // O DIA (174i): ontem em Brasília, das 00:00 às 23:59 (-03:00).
+      { id: "y1", conversa_id: "c5", origem: "contato", tipo: "documento", midia_url: U("y1.pdf"), midia_nome: "CNH.pdf", criado_em: `${ONTEM_BR}T03:00:00.000Z` },
+      { id: "y2", conversa_id: "c5", origem: "contato", tipo: "imagem", midia_url: U("y2.jpg"), criado_em: `${HOJE_BR}T02:59:00.000Z` },
+      { id: "y3", conversa_id: "c6", origem: "contato", tipo: "documento", midia_url: U("y3.pdf"), criado_em: `${ONTEM_BR}T15:00:00.000Z` },
+      { id: "y4", conversa_id: "c7", origem: "contato", tipo: "documento", midia_url: U("y4.pdf"), criado_em: `${ONTEM_BR}T15:00:00.000Z` },
+      { id: "y5", conversa_id: "c5", origem: "contato", tipo: "audio", midia_url: U("y5.ogg"), criado_em: `${ONTEM_BR}T15:00:00.000Z` },
+      { id: "y6", conversa_id: "c5", origem: "advogado", tipo: "documento", midia_url: U("y6.pdf"), criado_em: `${ONTEM_BR}T15:00:00.000Z` },
+      { id: "y7", conversa_id: "c5", origem: "contato", tipo: "documento", midia_url: U("y7.pdf"), criado_em: `${ONTEM_BR}T02:59:00.000Z` },
+      { id: "y8", conversa_id: "c4", origem: "contato", tipo: "imagem", midia_url: U("y8.jpg"), criado_em: `${ONTEM_BR}T16:00:00.000Z` },
     ],
     zorvin_legalmail_acessos: [],
   };
@@ -34414,8 +34432,21 @@ console.log("\n174. O LegalMail lê os documentos que o cliente mandou (092)");
   ok("174e o CPF que o cadastro não tem: 404", nada.status === 404, JSON.stringify(nada.corpo));
   const ruim = await pedir("?cpf=123");
   ok("174f o CPF incompleto: 400, sem perguntar ao Vantoro", ruim.status === 400 && !vantoroPedidos.some((u) => /cpf=123$/.test(u)));
+  const od = await pedir(`?data=${ONTEM_BR}`);
+  const idsDia = ((od.corpo && od.corpo.documentos) || []).map((d) => d.id).sort();
+  ok("174i pelo dia (Brasília): só os arquivos que os clientes COM FICHA mandaram naquele dia", od.status === 200
+     && JSON.stringify(idsDia) === JSON.stringify(["y1", "y2", "y8"]), JSON.stringify(od.corpo));
+  ok("e cada documento diz de qual cliente é", od.corpo && od.corpo.documentos.some((d) => d.id === "y1" && d.cliente && d.cliente.id === 77
+     && d.cliente.nome === "ANA DO DIA" && d.nome === "CNH.pdf" && d.url === U("y1.pdf"))
+     && od.corpo.documentos.some((d) => d.id === "y8" && d.cliente.id === 99 && d.tipo === "foto"), JSON.stringify(od.corpo));
+  ok("e diz o dia, o começo e o fim", od.corpo && od.corpo.data === ONTEM_BR && od.corpo.desde === `${ONTEM_BR}T03:00:00.000Z` && od.corpo.completo === true);
+  const ruins = await Promise.all(["?data=13/12/2026", "?data=2026-02-30", "?data=", "?data=2099-01-01", "?data=2020-01-01"].map((q) => pedir(q)));
+  ok("174j a data errada, a do futuro e a de fora da janela: 400", ruins.every((x) => x.status === 400), ruins.map((x) => x.status).join(" "));
+  const semSenhaDia = await pedir(`?data=${ONTEM_BR}`, null);
+  ok("e pelo dia também pede a senha", semSenhaDia.status === 401);
   const acessos = t.sb.dados.zorvin_legalmail_acessos || [];
-  ok("174g cada pergunta fica anotada, sem o CPF nem o processo", acessos.length >= 4 && acessos.some((a) => a.busca === "cpf" && a.documentos === 2)
+  ok("174k a pergunta pelo dia fica anotada como 'data'", acessos.some((a) => a.busca === "data" && a.documentos === 3 && a.resultado === "entregue"), JSON.stringify(acessos));
+  ok("174g cada pergunta fica anotada, sem o CPF nem o processo", acessos.some((a) => a.busca === "cpf" && a.documentos === 2)
      && !/11122233344|111\.222|0001111/.test(JSON.stringify(acessos)), JSON.stringify(acessos));
   ok("e o log não leva o CPF", !/11122233344|111\.222\.333/.test(t.registro.join("")));
   await t.parar();

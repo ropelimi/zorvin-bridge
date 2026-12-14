@@ -7849,6 +7849,7 @@ app.post('/vantoro/notas/subir-tudo', soAdmin(async (req) => {
 //
 //    GET /legalmail/documentos?cpf=12345678900
 //    GET /legalmail/documentos?processo=0001234-56.2025.8.05.0001
+//    GET /legalmail/documentos?data=2026-12-13   (o dia inteiro: ver documentosDoDia)
 //    Authorization: Bearer <LEGALMAIL_TOKEN>
 //
 //  - SÓ LEITURA, e só os ARQUIVOS que o CLIENTE mandou (fotos e documentos:
@@ -7885,6 +7886,79 @@ async function anotarAcessoDoLegalMail(linha) {
   }
 }
 
+// O DIA INTEIRO (14/12). Pedido do Victor (LegalMail), aprovado pelo Rodrigo:
+// a LEA lê, todo dia, os documentos que chegaram no dia anterior e os salva no
+// Advbox. `?data=AAAA-MM-DD` é o dia de BRASÍLIA (sem horário de verão desde
+// 2019: -03:00). Decidido com o Rodrigo: SÓ OS CLIENTES COM FICHA no Vantoro
+// (o contato ligado, `vantoro_cliente_id`); quem não tem ficha não tem pasta
+// no Advbox, e fica de fora. As mesmas regras da busca por cliente: só o que
+// o cliente mandou, foto ou documento com arquivo, sem grupo, sem texto.
+// Cada documento diz de qual cliente é (o id e o nome da ficha).
+const LEGALMAIL_TETO_DO_DIA = 1000;
+async function documentosDoDia(req, res, agora) {
+  const data = String(req.query.data || '').trim();
+  const responder = async (status, corpo) => {
+    await anotarAcessoDoLegalMail({ busca: 'data', cliente_id: null, documentos: (corpo.documentos || []).length,
+      resultado: corpo.ok ? 'entregue' : String(corpo.motivo || status) }).catch(() => {});
+    res.status(status).json(corpo);
+  };
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(data);
+  const inicio = m ? new Date(`${data}T00:00:00-03:00`) : null;
+  const valida = inicio && !isNaN(inicio) && inicio.toISOString().slice(0, 10) === data;
+  if (!valida) return responder(400, { ok: false, motivo: 'data', erro: 'Mande a data como AAAA-MM-DD (o dia de Brasília).' });
+  const fim = new Date(inicio.getTime() + 86400000);
+  if (inicio.getTime() > agora) return responder(400, { ok: false, motivo: 'data', erro: 'Esse dia ainda não chegou.' });
+  if (fim.getTime() < agora - LEGALMAIL_DIAS * 86400000) {
+    return responder(400, { ok: false, motivo: 'data', erro: `Só os últimos ${LEGALMAIL_DIAS} dias.` });
+  }
+  try {
+    const { data: msgs, error: e1 } = await supabase.from('mensagens')
+      .select('id, conversa_id, tipo, midia_url, midia_mime, midia_nome, criado_em')
+      .eq('origem', 'contato').in('tipo', ['imagem', 'documento'])
+      .gte('criado_em', inicio.toISOString()).lt('criado_em', fim.toISOString())
+      .order('criado_em', { ascending: true }).limit(LEGALMAIL_TETO_DO_DIA + 1);
+    if (e1) throw new Error(e1.message);
+    const lidas = msgs || [];
+    const comArquivo = lidas.slice(0, LEGALMAIL_TETO_DO_DIA)
+      .filter((x) => x.midia_url && !String(x.midia_url).startsWith('data:'));
+    const base = { ok: true, data, desde: inicio.toISOString(), ate: fim.toISOString(), documentos: [],
+      completo: lidas.length <= LEGALMAIL_TETO_DO_DIA };
+    const idsConvs = [...new Set(comArquivo.map((x) => x.conversa_id))];
+    if (!idsConvs.length) return responder(200, base);
+    const convs = [];
+    for (let i = 0; i < idsConvs.length; i += 150) {
+      const { data: d, error } = await supabase.from('conversas').select('id, contato_id').in('id', idsConvs.slice(i, i + 150));
+      if (error) throw new Error(error.message);
+      convs.push(...(d || []));
+    }
+    const idsContatos = [...new Set(convs.map((c) => c.contato_id).filter(Boolean))];
+    const contatos = [];
+    for (let i = 0; i < idsContatos.length; i += 150) {
+      const { data: d, error } = await supabase.from('contatos').select('id, numero, vantoro_cliente_id, vantoro_nome')
+        .in('id', idsContatos.slice(i, i + 150));
+      if (error) throw new Error(error.message);
+      contatos.push(...(d || []));
+    }
+    const contatoPorId = new Map(contatos.map((c) => [c.id, c]));
+    const clienteDaConversa = new Map();
+    for (const c of convs) {
+      const ct = contatoPorId.get(c.contato_id);
+      if (!ct || ct.vantoro_cliente_id == null || String(ct.numero || '').startsWith('grupo:')) continue;
+      clienteDaConversa.set(c.id, { id: ct.vantoro_cliente_id, nome: ct.vantoro_nome || null });
+    }
+    const documentos = comArquivo.filter((x) => clienteDaConversa.has(x.conversa_id)).map((x) => ({
+      id: x.id, data: x.criado_em, tipo: x.tipo === 'imagem' ? 'foto' : 'documento',
+      mime: x.midia_mime || null, nome: x.midia_nome || null, url: x.midia_url,
+      cliente: clienteDaConversa.get(x.conversa_id),
+    }));
+    console.log(`legalmail: ${documentos.length} documento(s) entregue(s) (busca por data).`);
+    return responder(200, { ...base, documentos });
+  } catch (e) {
+    console.error('legalmail:', (e && e.message) || e);
+    return responder(500, { ok: false, motivo: 'erro', erro: 'Não consegui ler os documentos agora.' });
+  }
+}
+
 app.get('/legalmail/documentos', async (req, res) => {
   if (!process.env.LEGALMAIL_TOKEN) {
     return res.status(503).json({ ok: false, erro: 'A porta do LegalMail não está ligada (falta LEGALMAIL_TOKEN na ponte).' });
@@ -7895,6 +7969,7 @@ app.get('/legalmail/documentos', async (req, res) => {
   if (legalmailPedidos.length >= 60) return res.status(429).json({ ok: false, erro: 'Pedidos demais: espere um minuto.' });
   legalmailPedidos.push(agora);
 
+  if (req.query.data != null) return documentosDoDia(req, res, agora);
   const cpf = String(req.query.cpf || '').replace(/\D/g, '');
   const processo = String(req.query.processo || '').trim();
   const busca = cpf ? 'cpf' : 'processo';
