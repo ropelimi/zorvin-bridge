@@ -34392,7 +34392,7 @@ console.log("\n174. O LegalMail lê os documentos que o cliente mandou (092)");
       { id: "x4", conversa_id: "c1", origem: "contato", tipo: "documento", midia_url: U("x4.pdf"), criado_em: dia(200) },
       { id: "x5", conversa_id: "c1", origem: "contato", tipo: "imagem", midia_url: "data:image/jpeg;base64,AAA", criado_em: dia(1) },
       { id: "x6", conversa_id: "c3", origem: "contato", tipo: "documento", midia_url: U("x6.pdf"), criado_em: dia(1) },
-      { id: "x7", conversa_id: "c4", origem: "contato", tipo: "documento", midia_url: U("x7.pdf"), criado_em: dia(1) },
+      { id: "x7", conversa_id: "c4", origem: "contato", tipo: "documento", midia_url: U("x7.pdf"), criado_em: dia(3) },
       { id: "x8", conversa_id: "c1", origem: "contato", tipo: "documento", midia_url: null, criado_em: dia(1) },
       // O DIA (174i): ontem em Brasília, das 00:00 às 23:59 (-03:00).
       { id: "y1", conversa_id: "c5", origem: "contato", tipo: "documento", midia_url: U("y1.pdf"), midia_nome: "CNH.pdf", criado_em: `${ONTEM_BR}T03:00:00.000Z` },
@@ -34445,7 +34445,7 @@ console.log("\n174. O LegalMail lê os documentos que o cliente mandou (092)");
   const semSenhaDia = await pedir(`?data=${ONTEM_BR}`, null);
   ok("e pelo dia também pede a senha", semSenhaDia.status === 401);
   const acessos = t.sb.dados.zorvin_legalmail_acessos || [];
-  ok("174k a pergunta pelo dia fica anotada como 'data'", acessos.some((a) => a.busca === "data" && a.documentos === 3), JSON.stringify(acessos));
+  ok("174k a pergunta pelo dia fica anotada como 'data'", acessos.some((a) => a.busca === "data" && a.documentos === 3 && a.resultado === "entregue"), JSON.stringify(acessos));
   ok("174g cada pergunta fica anotada, sem o CPF nem o processo", acessos.some((a) => a.busca === "cpf" && a.documentos === 2)
      && !/11122233344|111\.222|0001111/.test(JSON.stringify(acessos)), JSON.stringify(acessos));
   ok("e o log não leva o CPF", !/11122233344|111\.222\.333/.test(t.registro.join("")));
