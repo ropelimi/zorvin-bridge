@@ -9,6 +9,8 @@
 // ============================================================
 
 const express = require('express');
+// As linhas das regras do Quazar só do ramo geral (15/12): ver linhasDoRamo.
+const SO_NO_GERAL = '\u0001';
 const { createClient } = require('@supabase/supabase-js');
 
 const app = express();
@@ -10584,6 +10586,7 @@ const COPILOTO_REGRAS = [
   '- Escreva em português do Brasil, em primeira pessoa, como a atendente.',
   '- Seja breve, como no WhatsApp: de uma a quatro frases, a não ser que o assunto peça mais.',
   '- Para cumprimentar e para chamar pelo nome, use os marcadores {saudacao}, {nome} e {atendente}. O Zorvin troca cada um pelo cumprimento da hora ("Bom dia"), pelo primeiro nome do cliente e pelo da atendente. Não escreva nenhum outro marcador entre chaves.',
+  SO_NO_GERAL + '- Use {nome} só no cumprimento, e só se a equipe ainda não cumprimentou o cliente nesta conversa: nas respostas seguintes, sem o nome. Ninguém repete o nome da pessoa a cada mensagem.',
   '- Não invente número de processo, valor, data, prazo, nome nem andamento: use só o que está nesta conversa, no caso e no manual, e não prometa o que não está escrito ali.',
   '- Se nem a conversa, nem o caso, nem o manual respondem, faça o que a equipe faz nos exemplos; se nem eles mostram, escreva uma mensagem curta dizendo que vai verificar e retornar.',
   '- Não copie na resposta uma senha, um código ou dados bancários que o cliente mandou: basta confirmar que recebeu.',
@@ -11396,6 +11399,9 @@ const TROCAS_DO_RAMO_GERAL = [
   ['O escritório', 'A empresa'], ['o escritório', 'a empresa'],
   ['do escritório', 'da empresa'], ['no escritório', 'na empresa'], ['ao escritório', 'à empresa'],
   ['O ESCRITÓRIO', 'A EMPRESA'], ['DO ESCRITÓRIO', 'DA EMPRESA'], ['NO ESCRITÓRIO', 'NA EMPRESA'],
+  // O NOME SÓ NA PRIMEIRA MENSAGEM (15/12): o pedido da UNG, fora do escritório.
+  ['Cumprimente pela hora (bom dia, boa tarde, boa noite) só na primeira mensagem da noite, e chame o cliente pelo primeiro nome se o pedido disser um nome de pessoa.', 'Cumprimente pela hora (bom dia, boa tarde, boa noite) só na primeira mensagem da noite, e só nela chame o cliente pelo primeiro nome, se o pedido disser um nome de pessoa: nas seguintes, sem o nome.'],
+  ['Cumprimente pela hora só na primeira mensagem, e chame o cliente pelo primeiro nome se o pedido disser um nome de pessoa.', 'Cumprimente pela hora só na primeira mensagem, e só nela chame o cliente pelo primeiro nome, se o pedido disser um nome de pessoa: nas seguintes, sem o nome.'],
   // A CONCORDÂNCIA, depois das trocas: "a empresa está aberta".
   ['empresa está aberto', 'empresa está aberta'], ['empresa está fechado', 'empresa está fechada'],
   ['empresa está FECHADO', 'empresa está FECHADA'],
@@ -11423,6 +11429,16 @@ function trocarNoRamoGeral(texto) {
   }
   // As linhas que saíram não deixam buraco: no máximo uma linha em branco.
   return saem.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+// AS LINHAS SÓ DO RAMO GERAL (15/12): regras pedidas para uma instalação de
+// fora (a UNG), que não podem mudar o escritório. Marcadas com este sinal: no
+// 'advocacia' saem, no 'geral' ficam sem o sinal. O sinal nunca aparece no
+// que o cliente ou a equipe escreveram.
+function linhasDoRamo(texto, ramo) {
+  if (typeof texto !== 'string' || !texto.includes(SO_NO_GERAL)) return texto;
+  if (ramo === 'geral') return texto.split(SO_NO_GERAL).join('');
+  return texto.split('\n').filter((l) => !l.startsWith(SO_NO_GERAL)).join('\n');
 }
 
 /** O texto da ponte no ramo da instalação. Em 'advocacia', como veio. */
@@ -11453,7 +11469,7 @@ async function pedirAoClaude(sistema, pedido, extra = {}, { prazoMs = 45000, mod
   // jeito de advocacia; no 'advocacia' (o escritório), como sempre.
   const ramo = await ramoDoZorvin();
   const partes = (Array.isArray(sistema) ? sistema : [sistema]).flat()
-    .filter((x) => String(x || '').trim()).slice(0, 4).map((t) => noRamo(t, ramo));
+    .filter((x) => String(x || '').trim()).slice(0, 4).map((t) => noRamo(linhasDoRamo(t, ramo), ramo));
   pedido = pedidoNoRamo(pedido, ramo);
   // A CONVERSA COM A IA, que cresce quando a pesquisa na internet (19/11) para
   // no meio: a Anthropic devolve `pause_turn`, e o pedido vai de novo com a
@@ -14378,6 +14394,8 @@ function regraDoNome() {
     '- Se o cliente disse o próprio nome nesta conversa ("meu nome é João", "aqui é a Maria"), chame-o pelo primeiro nome que ele disse, mesmo que o cadastro diga outro: quem está escrevendo é ele.',
     '- Se ele não disse, use o primeiro nome do cadastro que o pedido traz.',
     '- Sem nenhum dos dois, não use nome nenhum: cumprimente só com "Oi!". Nunca invente, adivinhe nem tire um nome de apelido, de e-mail ou de assinatura.',
+    SO_NO_GERAL + '- Use o nome no máximo uma vez, no cumprimento da primeira mensagem. Nas seguintes, NÃO chame o cliente pelo nome: numa conversa de verdade ninguém repete o nome da pessoa a cada mensagem. Se o nome já apareceu numa mensagem nossa nesta conversa, não o use de novo.',
+    SO_NO_GERAL + '- Escreva como uma pessoa conversando pelo WhatsApp: frases curtas, palavras simples, sem formalidade de carta e sem repetir o que já foi dito.',
   ].join('\n');
 }
 
@@ -18646,6 +18664,7 @@ async function enfileirarAluno(aluno, adv, antes) {
   if (!contato.nome && aluno.nome) {
     await supabase.from('contatos').update({ nome: cortarTexto(String(aluno.nome), 120) }).eq('id', contato.id).is('nome', null);
   }
+  await nomearPelaFicha(contato.id, aluno.nome);
   const { data: conversa, error: erroDaConversa } = await supabase.from('conversas')
     .upsert({ advogado_id: adv.id, contato_id: contato.id }, { onConflict: 'advogado_id,contato_id' })
     .select('id').single();
@@ -18925,6 +18944,67 @@ async function listaDeAlunosDaUng() {
   }
   return alunosDaUngEmVoo;
 }
+// ============================================================
+// O NOME DO CONTATO É O DA FICHA (15/12)
+// ============================================================
+// Pedido do Rodrigo, com a foto de uma conversa: o alto dizia "Ester" (o nome
+// do perfil do WhatsApp) e a Ficha do contato, "Ana Ester Teixeira dos
+// Santos". O nome da ficha vai para `contatos.nome_zorvin` (o do lápis de
+// renomear), que o painel mostra antes do nome do WhatsApp e a ponte não
+// regrava. SÓ QUANDO ELE ESTÁ VAZIO: o nome que a equipe deu à mão fica.
+//
+// Três caminhos, e os três usam esta função: o aluno posto na fila da
+// captação, a Ficha do contato aberta, e a rodada que passa pelos contatos
+// sem nome (nomearContatosPelaUng). Só existe com a captação ligada.
+let nomeZorvinFalta = false;
+const semONomeZorvin = (e) => Boolean(e) && (e.code === '42703' || e.code === 'PGRST204') && /nome_zorvin/.test(String(e.message || ''));
+async function nomearPelaFicha(contatoId, nome) {
+  if (!contatoId || nomeZorvinFalta) return false;
+  const limpo = cortarTexto(String(nome || '').replace(/\s+/g, ' ').trim(), 120);
+  if (!limpo) return false;
+  const { data, error } = await supabase.from('contatos').update({ nome_zorvin: limpo })
+    .eq('id', contatoId).is('nome_zorvin', null).select('id');
+  if (error) {
+    if (semONomeZorvin(error)) nomeZorvinFalta = true;
+    else console.error('Captação: não consegui pôr o nome da ficha no contato', error.code || error.message);
+    return false;
+  }
+  return Boolean(data && data.length);
+}
+
+let nomearRodando = false;
+async function nomearContatosPelaUng() {
+  if (!CAPTACAO_LIGADA || desligando || nomearRodando || nomeZorvinFalta) return;
+  nomearRodando = true;
+  try {
+    const lista = await listaDeAlunosDaUng().catch(() => null);
+    if (!lista || !lista.length) return;
+    const porChave = new Map();
+    for (const a of lista) {
+      const k = a && a.nome && chaveDoZap(a.zap);
+      if (k && !porChave.has(k)) porChave.set(k, a.nome);
+    }
+    const { data: semNome, error } = await supabase.from('contatos').select('id, numero')
+      .is('nome_zorvin', null).not('numero', 'like', 'grupo:%').limit(5000);
+    if (error) {
+      if (semONomeZorvin(error)) nomeZorvinFalta = true;
+      else console.error('Captação: não consegui ler os contatos sem nome', error.code || error.message);
+      return;
+    }
+    let n = 0;
+    for (const c of semNome || []) {
+      if (desligando) break;
+      const nome = porChave.get(chaveDoZap(c.numero));
+      if (nome && await nomearPelaFicha(c.id, nome)) n += 1;
+    }
+    if (n) console.log(`Captação: ${n} contato(s) ganharam o nome da ficha.`);
+  } catch (e) {
+    console.error('Captação (nomes):', (e && e.message) || e);
+  } finally {
+    nomearRodando = false;
+  }
+}
+
 function fichaDoAluno(a) {
   if (!a) return null;
   const envio = a.envio || {};
@@ -18966,7 +19046,10 @@ app.get('/captacao/ficha', rotaVantoro(async (req) => {
     const chave = chaveDoZap(numero);
     if (!aluno && chave) aluno = lista.find((a) => a && chaveDoZap(a.zap) === chave) || null;
   }
-  if (aluno) return { status: 200, corpo: { ok: true, aluno: fichaDoAluno(aluno), de: 'sistema' } };
+  if (aluno) {
+    await nomearPelaFicha(conv.contato_id, aluno.nome);
+    return { status: 200, corpo: { ok: true, aluno: fichaDoAluno(aluno), de: 'sistema' } };
+  }
   if (guardado) {
     return { status: 200, corpo: { ok: true, aluno: fichaDoAluno({ id: guardado.aluno_id, ...(guardado.dados || {}) }), de: 'guardado',
                                    aviso: lista ? null : 'O sistema da UNG não respondeu agora: estes são os dados de quando a mensagem foi enviada.' } };
@@ -18978,6 +19061,9 @@ app.get('/captacao/ficha', rotaVantoro(async (req) => {
 setInterval(() => { buscarAlunosDaCaptacao().catch(() => {}); }, CAPTACAO_INTERVALO_MS).unref();
 setTimeout(() => { buscarAlunosDaCaptacao().catch(() => {}); }, CAPTACAO_PRIMEIRA_MS).unref();
 setInterval(() => { conferirRespostasDaCaptacao().catch(() => {}); }, CAPTACAO_RESPOSTAS_MS).unref();
+const CAPTACAO_NOMES_MS = Number(process.env.CAPTACAO_NOMES_MS) || 15 * 60 * 1000;
+setInterval(() => { nomearContatosPelaUng().catch(() => {}); }, CAPTACAO_NOMES_MS).unref();
+setTimeout(() => { nomearContatosPelaUng().catch(() => {}); }, Number(process.env.CAPTACAO_NOMES_PRIMEIRA_MS) || 2 * 60 * 1000).unref();
 
 // Roda a verificação da fila a cada 3 segundos.
 setInterval(processarFilaDeEnvio, 3000);
