@@ -13553,6 +13553,94 @@ async function nomeDoEscritorio() {
  *  o cliente que escreveu de novo enquanto a IA pensava recebe uma resposta
  *  para tudo na volta seguinte; a equipe que entrou na conversa fica com ela.
  *  Devolve 'enviada', 'refazer' (o cliente escreveu de novo) ou 'largar'. */
+// ============================================================
+//  O CLIENTE JÁ FOI ATENDIDO POR OUTRO TELEFONE (15/12)
+//
+//  Dois relatos do Rodrigo no mesmo dia. Um: a Jenifer respondeu a cliente
+//  pelo SDC CCR às 11:43, e o Quazar escreveu para a mesma cliente pelo
+//  telefone das Audiências às 12:59, pedindo desculpas pela demora. O outro:
+//  a cliente mandou os mesmos PDFs para o SAC e para o SDC CCR no mesmo
+//  segundo, e o Quazar da noite respondeu nos dois, com 9 s de diferença.
+//  Cada rodada olhava só a conversa do telefone em que ia escrever.
+//
+//  Antes de escrever (e de novo antes de pôr na fila), o Quazar pergunta: nas
+//  OUTRAS conversas do cliente (o mesmo contato em outros telefones, e os
+//  outros números ligados à mesma ficha do Vantoro), desde que o cliente
+//  começou a esperar nesta conversa,
+//    - uma pessoa da equipe escreveu (ou tem mensagem saindo na fila)? → fica
+//      calado: quem atende é ela;
+//    - o próprio Quazar já respondeu (ou tem resposta saindo)? → fica calado:
+//      o cliente recebeu a resposta pelo outro telefone.
+//  Devolve o porquê (texto) ou `null`. A leitura que falha devolve `undefined`:
+//  quem chama tenta de novo mais tarde, e não escreve sem saber.
+// ============================================================
+async function outroTelefoneJaCuidou(conversaId, desde) {
+  try {
+    const { data: conv, error: e0 } = await supabase.from('conversas').select('contato_id').eq('id', conversaId).limit(1);
+    if (e0) throw e0;
+    const contatoId = conv && conv[0] && conv[0].contato_id;
+    if (!contatoId) return null;
+    const { data: eu, error: e1 } = await supabase.from('contatos').select('*').eq('id', contatoId).limit(1);
+    if (e1) throw e1;
+    const contato = eu && eu[0];
+    if (!contato || String(contato.numero || '').startsWith('grupo:')) return null;
+    const ids = new Set([contato.id]);
+    if (contato.vantoro_cliente_id) {
+      const { data: mesmos, error: e2 } = await supabase.from('contatos').select('id, numero')
+        .eq('vantoro_cliente_id', contato.vantoro_cliente_id).limit(20);
+      if (e2) throw e2;
+      for (const c of mesmos || []) if (!String(c.numero || '').startsWith('grupo:')) ids.add(c.id);
+    }
+    const { data: convs, error: e3 } = await supabase.from('conversas').select('id').in('contato_id', [...ids]).limit(50);
+    if (e3) throw e3;
+    const outras = (convs || []).map((c) => c.id).filter((id) => id !== conversaId);
+    if (!outras.length) return null;
+    const aPartir = new Date(Date.parse(desde || '') || (Date.now() - 24 * 3600 * 1000)).toISOString();
+    const [msgs, fila] = await Promise.all([
+      supabase.from('mensagens').select('*').in('conversa_id', outras).eq('origem', 'advogado')
+        .gte('criado_em', aPartir).order('criado_em', { ascending: false }).limit(50),
+      supabase.from('fila_envio').select('*').in('conversa_id', outras).in('status', ['pendente', 'enviando'])
+        .gte('criado_em', aPartir).limit(50),
+    ]);
+    if (msgs.error || fila.error) throw (msgs.error || fila.error);
+    const daFila = (fila.data || []).filter((f) => !f.agendada_para);
+    if ((msgs.data || []).some((m) => m.pelo_quazar !== true && m.automatica !== true)
+      || daFila.some((f) => f.pelo_quazar !== true && !f.aviso_vantoro_id)) {
+      return 'Uma pessoa da equipe já falou com o cliente por outro telefone: quem atende é ela.';
+    }
+    // O QUAZAR conta só a partir da primeira mensagem do cliente nesta espera:
+    // a resposta que ele deu antes, pelo outro telefone, a outra pergunta, não
+    // responde a que o cliente fez aqui depois.
+    const { data: prim, error: e5 } = await supabase.from('mensagens').select('criado_em').eq('conversa_id', conversaId)
+      .eq('origem', 'contato').gte('criado_em', aPartir).order('criado_em', { ascending: true }).limit(1);
+    if (e5) throw e5;
+    const doCliente = Date.parse(((prim || [])[0] || {}).criado_em || '') || Date.parse(aPartir);
+    const depois = (x) => (Date.parse(x.criado_em || '') || 0) >= doCliente;
+    if ((msgs.data || []).some((m) => m.pelo_quazar === true && depois(m))
+      || daFila.some((f) => f.pelo_quazar === true && depois(f))) {
+      return 'O Quazar já respondeu este cliente por outro telefone.';
+    }
+    return null;
+  } catch (e) {
+    console.error('quazar: não consegui conferir as outras conversas do cliente', (e && e.code) || '', (e && e.message) || e);
+    return undefined;
+  }
+}
+
+/** Desde quando o cliente espera nesta conversa: a última mensagem nossa nela
+ *  antes da dele (de gente ou do Quazar), ou 24 horas antes, o que for mais
+ *  recente. `undefined` se não deu para ler. */
+async function desdeQueOClienteEspera(conversaId, clienteAte) {
+  const ate = Date.parse(clienteAte || '') || Date.now();
+  const piso = ate - 24 * 3600 * 1000;
+  const { data, error } = await supabase.from('mensagens').select('criado_em').eq('conversa_id', conversaId)
+    .eq('origem', 'advogado').lte('criado_em', new Date(ate).toISOString())
+    .order('criado_em', { ascending: false }).limit(1);
+  if (error) return undefined;
+  const ultima = Date.parse(((data || [])[0] || {}).criado_em || '') || 0;
+  return new Date(Math.max(ultima, piso)).toISOString();
+}
+
 async function mandarANoite(item, texto) {
   const [ultima, daEquipe] = await Promise.all([
     // A MESMA ORDEM DO BANCO (`criado_em desc, id desc`, o 059). Duas fotos
@@ -13568,6 +13656,10 @@ async function mandarANoite(item, texto) {
   const u = (ultima.data || [])[0];
   if ((daEquipe.data || []).length || (u && u.origem === 'advogado')) return { desfecho: 'largar' };
   if (u && u.id !== item.cliente_ate_id) return { desfecho: 'refazer' };
+  // OUTRO TELEFONE (15/12): a equipe ou o próprio Quazar pode ter respondido
+  // pelo outro telefone enquanto a IA escrevia.
+  const desde = await desdeQueOClienteEspera(item.conversa_id, item.cliente_ate);
+  if (desde === undefined || (await outroTelefoneJaCuidou(item.conversa_id, desde)) !== null) return { desfecho: 'largar' };
   const { data: fila, error } = await supabase.from('fila_envio').insert({
     conversa_id: item.conversa_id, texto, tipo: 'texto', status: 'pendente',
     pelo_quazar: true, enviado_por: NOME_DO_ASSISTENTE,
@@ -13628,7 +13720,15 @@ async function quazarDaNoite() {
       const inicio = Date.now();
       let r;
       try {
-        r = await escreverANoite(item);
+        // OUTRO TELEFONE (15/12): conferido antes de chamar a IA. Só quando o
+        // Quazar vale: no ensaio nada vai ao cliente.
+        const outro = item.modo === 'valendo'
+          ? await desdeQueOClienteEspera(item.conversa_id, item.cliente_ate)
+            .then((d) => (d === undefined ? undefined : outroTelefoneJaCuidou(item.conversa_id, d)))
+          : null;
+        if (outro === undefined) r = { desfecho: 'tentar' };
+        else if (outro) r = { desfecho: 'calada', motivo: outro };
+        else r = await escreverANoite(item);
       } catch (e) {
         console.error('quazar à noite:', (e && e.name === 'AbortError') ? 'a Anthropic demorou demais' : ((e && e.message) || e));
         r = { desfecho: 'tentar' };
@@ -14656,7 +14756,16 @@ async function quazarDeDia() {
       if (!linha) continue;
       const inicio = Date.now();
       let r;
-      try { r = await escreverDeDia(item); } catch (e) {
+      try {
+        // OUTRO TELEFONE (15/12): conferido antes de chamar a IA, quando vale.
+        const outro = item.modo === 'valendo'
+          ? await desdeQueOClienteEspera(item.conversa_id, item.cliente_ate)
+            .then((d) => (d === undefined ? undefined : outroTelefoneJaCuidou(item.conversa_id, d)))
+          : null;
+        if (outro === undefined) r = { desfecho: 'tentar' };
+        else if (outro) r = { desfecho: 'calada', motivo: outro };
+        else r = await escreverDeDia(item);
+      } catch (e) {
         console.error('quazar de dia:', (e && e.name === 'AbortError') ? 'a Anthropic demorou demais' : ((e && e.message) || e));
         r = { desfecho: 'tentar' };
       }
@@ -16424,6 +16533,8 @@ async function mandarParaQuemEspera(item, texto) {
   // O QUAZAR JÁ RESPONDEU (à noite) depois da mensagem que foi lida.
   if (u && u.pelo_quazar) return { desfecho: 'largar' };
   if (u && u.origem === 'contato' && u.id !== item.cliente_ate_id) return { desfecho: 'refazer' };
+  // OUTRO TELEFONE (15/12): a equipe ou o Quazar respondeu pelo outro telefone.
+  if ((await outroTelefoneJaCuidou(item.conversa_id, item.esperando_desde)) !== null) return { desfecho: 'largar' };
   const { data: fila, error } = await supabase.from('fila_envio').insert({
     conversa_id: item.conversa_id, texto, tipo: 'texto', status: 'pendente',
     pelo_quazar: true, enviado_por: NOME_DO_ASSISTENTE,
@@ -16532,7 +16643,13 @@ async function quazarRespondeQuemEspera() {
         tentativasDaResposta.set(item.id, t);
       };
       let r;
-      try { r = await escreverParaQuemEspera(item); } catch (e) {
+      try {
+        // OUTRO TELEFONE (15/12): conferido antes de chamar a IA.
+        const outro = await outroTelefoneJaCuidou(item.conversa_id, item.esperando_desde);
+        if (outro === undefined) r = { desfecho: 'tentar' };
+        else if (outro) r = { desfecho: 'calada', motivo: outro };
+        else r = await escreverParaQuemEspera(item);
+      } catch (e) {
         console.error('quazar responde quem espera:', (e && e.name === 'AbortError') ? 'a Anthropic demorou demais' : ((e && e.message) || e));
         r = { desfecho: 'tentar' };
       }

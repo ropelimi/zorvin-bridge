@@ -6164,6 +6164,48 @@ cliente da linha do erro antigo tinha escrito depois do erro, e a mensagem dele
 já contava como sinal de vida. Hoje ele escreveu antes do erro, e a mesma
 sabotagem é pega por duas conferências.
 
+### O cliente já foi atendido por outro telefone (15/12)
+
+Dois relatos do Rodrigo no mesmo dia, com fotos:
+- **A equipe já tinha respondido por outro telefone.** A Jenifer respondeu a
+  cliente pelo SDC CCR às 11:43, e às 12:59 o Quazar (quem espera, 069)
+  escreveu para a mesma cliente pelo telefone das Audiências, pedindo
+  desculpas pela demora.
+- **A mesma mensagem foi para dois telefones.** No sábado, a cliente mandou os
+  mesmos PDFs ao SAC e ao SDC CCR no mesmo segundo, e o Quazar da noite
+  respondeu nos dois, com 9 segundos de diferença.
+
+Cada rodada olhava só a conversa do telefone em que ia escrever.
+
+**Antes de escrever, e de novo antes de pôr na fila, o Quazar pergunta**
+(`outroTelefoneJaCuidou`, no `index.js`) às outras conversas do cliente: o
+mesmo contato em outros telefones, e os outros números ligados à mesma ficha
+do Vantoro (sem grupo).
+
+| o que achou, desde que o cliente começou a esperar aqui | o Quazar |
+|---|---|
+| uma mensagem de gente da equipe (nem o Quazar, nem o aviso automático), ou uma saindo na fila (sem a agendada nem o aviso de audiência) | fica calado: *"Uma pessoa da equipe já falou com o cliente por outro telefone: quem atende é ela."* |
+| uma resposta do Quazar (ou saindo), depois da primeira mensagem do cliente nesta espera | fica calado: *"O Quazar já respondeu este cliente por outro telefone."* |
+| nada | escreve, como antes |
+
+- **Vale onde a resposta vai ao cliente**: quem espera (069), a noite valendo
+  (059) e o dia valendo (072). No ensaio nada sai, e nada muda.
+- **"Desde quando" o cliente espera**: em quem espera, `esperando_desde`; à
+  noite e de dia, a última mensagem nossa nesta conversa antes da dele, ou 24
+  horas antes, o que for mais recente (`desdeQueOClienteEspera`).
+- **A conferência vem antes da IA**: calado assim não custa chamada nenhuma, e
+  o registro (`zorvin_quazar_faxina` ou `zorvin_quazar_noturno`) guarda o
+  porquê. A segunda conferência, antes da fila, pega a resposta que saiu pelo
+  outro telefone enquanto a IA escrevia (`largar`).
+- **A leitura que falha não deixa escrever**: o Quazar tenta de novo mais
+  tarde.
+- **Nenhum SQL.**
+
+Prova: seção 179 (quem espera com a equipe depois, pelo outro número da mesma
+ficha, antes, e só com o aviso automático; e a noite com o mesmo para dois
+telefones: uma resposta só, o outro calado, a IA chamada uma vez). A ponte de
+antes reprova 5 das 7.
+
 ### O Quazar pede o nome e o CPF de quem não tem ficha (script 071, 25/11)
 
 Pedido do Rodrigo, com a foto de uma conversa do ensaio de dia em que o Quazar
