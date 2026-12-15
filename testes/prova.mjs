@@ -34909,5 +34909,117 @@ console.log("\n178. Quem só vê a fila restrita não usa o Quazar");
   } finally { claude.close(); }
 }
 
+// ============================================================
+//  179. O CLIENTE JÁ FOI ATENDIDO POR OUTRO TELEFONE (15/12)
+//
+//    - quem espera: a equipe respondeu a cliente por outro telefone depois
+//      que ela começou a esperar aqui → o Quazar fica calado, sem ir à IA;
+//    - a equipe respondeu ANTES de ela começar a esperar aqui (o contraste)
+//      → o Quazar responde;
+//    - o número da mesma ficha do Vantoro conta como o mesmo cliente;
+//    - à noite: a cliente mandou o mesmo para dois telefones; o Quazar
+//      responde num, e no outro fica calado.
+// ============================================================
+console.log("\n179. O cliente já foi atendido por outro telefone");
+{
+  const pedidos = [];
+  const claude = http.createServer(async (req, res) => {
+    let corpo = ""; for await (const p of req) corpo += p;
+    pedidos.push(corpo);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ id: "m", type: "message", role: "assistant", content: [{ type: "text", text: JSON.stringify({
+      responder: true, resolveu: false, mensagem: "Boa tarde! Recebi os documentos.", resumo: "Recebeu.", motivo: "" }) }],
+      stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 10 } }));
+  });
+  await new Promise((r) => claude.listen(0, "127.0.0.1", r));
+  const URL_IA = `http://127.0.0.1:${claude.address().port}`;
+  const AGORA = Date.now();
+  const ha = (h) => new Date(AGORA - h * 3600e3).toISOString();
+  const esperaAte = async (f, ms = 8000) => { const fim = Date.now() + ms; while (!f() && Date.now() < fim) await espera(60); return f(); };
+  const OUTRO = "tel-outro-179";
+
+  // ---- quem espera ----
+  const tabEspera = (outras, contatosExtra = []) => ({
+    contatos: [{ id: "k1", numero: "5571900000001", nome: "Cliente", vantoro_cliente_id: 77 }, ...contatosExtra],
+    conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", situacao: "aberto", esperando_desde: ha(50) },
+                { id: "c2", advogado_id: OUTRO, contato_id: contatosExtra.length ? "k2" : "k1", situacao: "aberto" }],
+    mensagens: [
+      { id: "m1", conversa_id: "c1", origem: "contato", tipo: "texto", texto: "Mandei", criado_em: ha(50) },
+      ...outras],
+    zorvin_copiloto: [{ id: true, instrucoes: "MANUAL" }],
+    zorvin_quazar_faxina: [{ id: "f1", conversa_id: "c1", advogado_id: TELEFONE.id, cliente_ate_id: "m1", esperando_desde: ha(50),
+                             status: "pendente", resposta: null }],
+    fila_envio: [],
+  });
+  const ITEM = { id: "f1", conversa_id: "c1", advogado_id: TELEFONE.id, cliente_ate_id: "m1", cliente_ate: ha(50),
+                 esperando_desde: ha(50), dias: 2, nome: "", departamento: "Sucesso do Cliente", pede_atencao: false };
+  const rpcsEspera = { zorvin_quazar_responde_pendentes: (j, d) => ({ corpo: (d.zorvin_quazar_faxina || []).some((f) => f.id === "f1" && f.resposta == null) ? [ITEM] : [] }),
+                       zorvin_quazar_responde_confirmar: () => ({ corpo: {} }) };
+  const envEspera = { ANTHROPIC_API_KEY: "sk-ant-de-mentira", ANTHROPIC_API_URL: URL_IA, COPILOTO_MODELO: "",
+                      QUAZAR_RESPONDE_PRIMEIRA_MS: "200", QUAZAR_RESPONDE_INTERVALO_MS: "400" };
+  const faxina = (t) => (t.sb.dados.zorvin_quazar_faxina || [])[0] || {};
+  try {
+    for (const [nome, outras, extra, deveCalar] of [
+      ["a equipe respondeu pelo outro telefone depois", [{ id: "e1", conversa_id: "c2", origem: "advogado", tipo: "texto", texto: "Oi", enviado_por: "Jenifer", criado_em: ha(25) }], [], true],
+      ["a equipe respondeu pelo outro número da mesma ficha", [{ id: "e1", conversa_id: "c2", origem: "advogado", tipo: "texto", texto: "Oi", enviado_por: "Jenifer", criado_em: ha(25) }],
+        [{ id: "k2", numero: "5571900000002", nome: "Cliente", vantoro_cliente_id: 77 }], true],
+      ["a equipe respondeu pelo outro telefone ANTES (o contraste)", [{ id: "e1", conversa_id: "c2", origem: "advogado", tipo: "texto", texto: "Oi", enviado_por: "Jenifer", criado_em: ha(60) }], [], false],
+      ["só o aviso automático pelo outro telefone (o contraste)", [{ id: "e1", conversa_id: "c2", origem: "advogado", tipo: "texto", texto: "Aviso", automatica: true, criado_em: ha(25) }], [], false],
+    ]) {
+      pedidos.length = 0;
+      const t = await subirTudo(envEspera, { tabelas: tabEspera(outras, extra), rpcs: rpcsEspera });
+      try {
+        await esperaAte(() => faxina(t).resposta === "calada" || faxina(t).resposta === "na_fila");
+        const l = faxina(t);
+        if (deveCalar) {
+          ok(`179a quem espera — ${nome}: fica calado, sem ir à IA e sem nada na fila`,
+             l.resposta === "calada" && /outro telefone/.test(l.resposta_resumo || "") && !pedidos.length && !(t.sb.dados.fila_envio || []).length, JSON.stringify(l));
+        } else {
+          ok(`179b quem espera — ${nome}: responde`, l.resposta === "na_fila" && (t.sb.dados.fila_envio || []).length === 1, JSON.stringify(l));
+        }
+      } finally { await t.parar(); }
+    }
+
+    // ---- à noite: o mesmo para dois telefones ----
+    pedidos.length = 0;
+    const ATE = new Date(AGORA + 9 * 3600e3).toISOString();
+    const tabNoite = {
+      contatos: [{ id: "k1", numero: "5571900000001", nome: "Cliente" }],
+      conversas: [{ id: "n1", advogado_id: TELEFONE.id, contato_id: "k1" }, { id: "n2", advogado_id: OUTRO, contato_id: "k1" }],
+      mensagens: [
+        { id: "a1", conversa_id: "n1", origem: "contato", tipo: "documento", texto: "", criado_em: ha(0.1) },
+        { id: "a2", conversa_id: "n2", origem: "contato", tipo: "documento", texto: "", criado_em: ha(0.1) }],
+      zorvin_copiloto: [{ id: true, instrucoes: "MANUAL" }],
+      zorvin_fora_do_horario: [{ departamento_id: 1, ligada: true, texto: "Pronta.", quazar: "valendo" }],
+      zorvin_respostas_automaticas: [], zorvin_quazar_noturno: [], fila_envio: [],
+    };
+    const item = (c, m) => ({ conversa_id: c, advogado_id: TELEFONE.id, departamento_id: 1, departamento: "Sucesso do Cliente", modo: "valendo",
+                              fuso: "America/Sao_Paulo", ate: ATE, fechou_em: ha(4), cliente_ate: ha(0.1), cliente_ate_id: m });
+    const t = await subirTudo({ ANTHROPIC_API_KEY: "sk-ant-de-mentira", ANTHROPIC_API_URL: URL_IA, COPILOTO_MODELO: "",
+      QUAZAR_NOITE_PRIMEIRA_MS: "200", QUAZAR_NOITE_INTERVALO_MS: "400" }, { tabelas: tabNoite,
+      // O BANCO PÕE A HORA (`criado_em default now()`) no que entra na fila e
+      // na conversa; a bancada, não. É por ela que o outro telefone se vê.
+      aoGravar: (tabela, linhas, metodo) => {
+        if (metodo === "POST" && (tabela === "fila_envio" || tabela === "mensagens")) {
+          for (const l of linhas) if (!l.criado_em) l.criado_em = new Date().toISOString();
+        }
+      }, rpcs: {
+      zorvin_quazar_noturno_pendentes: (j, d) => ({ corpo: [item("n1", "a1"), item("n2", "a2")]
+        .filter((it) => !(d.zorvin_quazar_noturno || []).some((q) => q.conversa_id === it.conversa_id && q.cliente_ate_id === it.cliente_ate_id)) }),
+    } });
+    try {
+      await esperaAte(() => (t.sb.dados.zorvin_quazar_noturno || []).filter((q) => q.status !== "pensando").length >= 2, 9000);
+      await espera(800);
+      const noturno = t.sb.dados.zorvin_quazar_noturno || [];
+      const daFila = (t.sb.dados.fila_envio || []).filter((f) => f.pelo_quazar);
+      ok("179c à noite, o mesmo para dois telefones: uma resposta só vai ao cliente", daFila.length === 1, JSON.stringify(daFila.map((f) => f.conversa_id)));
+      ok("e o outro telefone fica calado, dizendo que o Quazar já respondeu",
+         noturno.filter((q) => q.status === "enviada").length === 1
+         && noturno.some((q) => q.status === "calada" && /já respondeu este cliente por outro telefone/.test(q.motivo || "")), JSON.stringify(noturno));
+      ok("e a IA foi chamada uma vez", pedidos.length === 1, `${pedidos.length} pedidos`);
+    } finally { await t.parar(); }
+  } finally { claude.close(); }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
