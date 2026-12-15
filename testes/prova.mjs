@@ -88,7 +88,7 @@ async function subirTudo(env = {}, { tabelas = {}, vantoro = null, quebrar, semC
            // indo atrás de um anexo vazio que a própria prova plantou — e a
            // conta de pedidos dela mudaria de assunto. A seção 72, que é a
            // dele, encurta.
-           RESGATE_AO_SUBIR_MS: "3600000",
+           RESGATE_AO_SUBIR_MS: "3600000", CAPTACAO_NOMES_PRIMEIRA_MS: "3600000",
            // O RESGATE DO HISTÓRICO, pelo mesmo motivo: ele lê a caixa de
            // entrada e `zorvin_sementes` uma vez, e no meio de outra prova
            // essas leituras mudariam a conta de pedidos dela. A seção 77, que
@@ -32122,6 +32122,80 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
 }
 
 // ============================================================
+//  179. O NOME EM MAIÚSCULAS SE ESCOLHE (096), num Postgres de verdade (15/12)
+//
+//  Com a chave ligada (o padrão: o escritório), tudo como o 076. Desligada
+//  (a UNG), o nome é gravado como veio, só sem os espaços das pontas.
+// ============================================================
+{
+  console.log("\n179. O nome em maiúsculas se escolhe (096), num Postgres de verdade");
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 096 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const fs = await import("node:fs");
+    const ler = (n) => fs.readFileSync(new URL(`../sql/automaticos/${n}`, import.meta.url), "utf8");
+    const S076 = ler("076-o-nome-do-cliente-em-maiusculas.sql");
+    const S096 = ler("096-o-nome-em-maiusculas-se-escolhe.sql");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    async function bancoNovo() {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const cl = new pg.Client({ connectionString: u.toString(), ssl: false }); await cl.connect(); clientes.push(cl);
+      return cl;
+    }
+    const conferencia = async (c) => {
+      const r = await c.query(S096);
+      const ultimo = Array.isArray(r) ? r[r.length - 1] : r;
+      return Object.fromEntries(ultimo.rows.map((x) => [x.item, x.resposta]));
+    };
+    try {
+      const vazio = await bancoNovo();
+      const cv = await conferencia(vazio);
+      ok("179a num banco limpo, não faz nada", cv["sem as tabelas do Zorvin"] === "nada a fazer aqui", JSON.stringify(cv));
+
+      const c = await bancoNovo();
+      await c.query(`create table contatos (id serial primary key, numero text unique, nome text, nome_zorvin text, vantoro_nome text);
+        create table zorvin_palavras (id boolean primary key default true check (id), papel text);
+        insert into zorvin_palavras (id) values (true);`);
+      await c.query(S076);
+      const c1 = await conferencia(c);
+      ok("179b a chave nasce ligada, e o gatilho existe", c1["o nome em maiúsculas (a chave)"] === "true" && c1["o gatilho existe"] === "true", JSON.stringify(c1));
+      await c.query("insert into contatos (numero, nome_zorvin, vantoro_nome) values ('1', ' ana ester ', 'joão')");
+      let l = (await c.query("select nome_zorvin, vantoro_nome from contatos where numero = '1'")).rows[0];
+      ok("…ligada, como o 076: em maiúsculas", l.nome_zorvin === "ANA ESTER" && l.vantoro_nome === "JOÃO", JSON.stringify(l));
+
+      await c.query("update zorvin_palavras set nome_em_maiusculas = false where true");
+      await c.query("insert into contatos (numero, nome_zorvin) values ('2', '  Ana Ester Teixeira dos Santos ')");
+      l = (await c.query("select nome_zorvin from contatos where numero = '2'")).rows[0];
+      ok("179c desligada, o nome fica como veio, sem os espaços das pontas", l.nome_zorvin === "Ana Ester Teixeira dos Santos", JSON.stringify(l));
+      await c.query("update contatos set nome_zorvin = '   ' where numero = '2'");
+      l = (await c.query("select nome_zorvin from contatos where numero = '2'")).rows[0];
+      ok("…e o vazio vira nulo", l.nome_zorvin === null, JSON.stringify(l));
+      const ant = (await c.query("select nome_zorvin from contatos where numero = '1'")).rows[0];
+      ok("…os nomes já gravados não mudam", ant.nome_zorvin === "ANA ESTER", JSON.stringify(ant));
+
+      const c2 = await conferencia(c);
+      ok("179d rodar de novo não religa a chave", c2["o nome em maiúsculas (a chave)"] === "false", JSON.stringify(c2));
+      await c.query("insert into contatos (numero, nome_zorvin) values ('3', 'Maria Clara')");
+      l = (await c.query("select nome_zorvin from contatos where numero = '3'")).rows[0];
+      ok("…e o gatilho continua obedecendo a chave", l.nome_zorvin === "Maria Clara", JSON.stringify(l));
+    } catch (e) {
+      ok("a seção 179 rodou até o fim", false, e.stack || e.message);
+    } finally {
+      for (const cl of clientes) await cl.end().catch(() => {});
+      for (const b of bancos) await raiz.query(`drop database if exists ${b} with (force)`).catch(() => {});
+      await raiz.end().catch(() => {});
+    }
+  }
+}
+
+// ============================================================
 //  158. AS ETIQUETAS DO REPASSE (077), num Postgres de verdade (27/11)
 //
 //  O repasse de cada cliente (a "despesa em aberto" do Andon) vira as
@@ -32744,6 +32818,9 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
        && semRamo.usuario.replace(/\d{2}:\d{2}/g, "HH:MM") === advocacia.usuario.replace(/\d{2}:\d{2}/g, "HH:MM"));
     ok("…e com as regras de sempre", /escritório de advocacia/.test(advocacia.sistema) && /gov\.br/.test(advocacia.sistema)
        && /O CASO DO CLIENTE NO ESCRITÓRIO/.test(advocacia.sistema), advocacia.sistema.slice(0, 200));
+    ok("164h o nome só no cumprimento vale no ramo geral (a UNG, 15/12)", /Use \{nome\} só no cumprimento/.test(geral.sistema) && !geral.sistema.includes("\u0001"),
+       geral.sistema.slice(0, 200));
+    ok("…e não muda o escritório", !/Use \{nome\} só no cumprimento/.test(advocacia.sistema) && !advocacia.sistema.includes("\u0001"));
     const resumo = await pedir("geral", "resumir", { conversa_id: "c1" });
     const sobraR = foraDosBlocos(resumo.sistema + "\n" + resumo.usuario).split("\n").filter((l) => ADVOCACIA.test(l));
     ok("164g o resumo também sai sem o jeito de advocacia", resumo.status === 200 && sobraR.length === 0,
@@ -33491,11 +33568,15 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
   // ---- 169j. a Ficha do contato vem do sistema da UNG ----
   {
     const al20 = { ...aluno("al-20", "5511987650020", "FULANA DA FICHA"), envio: { situacao: "enviada", enviadaEm: "2026-12-08T13:00:00Z", ung: { codigo: 2, texto: "2 · Recebeu informações e não respondeu" } } };
-    const ung = await subirUng([al20]);
+    const al21 = { ...aluno("al-21", "5511987650021", "Ana Ester Teixeira dos Santos"), envio: { situacao: "ung", ung: { codigo: 3, texto: "3" } } };
+    const al22 = { ...aluno("al-22", "5511987650022", "Nome Da Ficha"), envio: { situacao: "ung", ung: { codigo: 3, texto: "3" } } };
+    const ung = await subirUng([al20, al21, al22]);
     const agora = new Date().toISOString();
-    const t = await subirTudo(ENV(ung), { tabelas: {
+    const t = await subirTudo({ ...ENV(ung), CAPTACAO_NOMES_PRIMEIRA_MS: "400" }, { tabelas: {
       contatos: [{ id: "ct-f1", numero: "551187650020", nome: "Fulana" }, { id: "ct-f2", numero: "5511987650099", nome: "Ciclano" },
-                 { id: "ct-f3", numero: "5511987650077", nome: "Sem cadastro" }],
+                 { id: "ct-f3", numero: "5511987650077", nome: "Sem cadastro" },
+                 { id: "ct-f4", numero: "5511987650021", nome: "Apelido", nome_zorvin: null },
+                 { id: "ct-f5", numero: "5511987650022", nome: "Outro", nome_zorvin: "DADO PELA EQUIPE" }],
       conversas: [{ id: "cv-f1", contato_id: "ct-f1", advogado_id: TELEFONE.id, ultima_atividade: agora },
                   { id: "cv-f2", contato_id: "ct-f2", advogado_id: TELEFONE.id, ultima_atividade: agora },
                   { id: "cv-f3", contato_id: "ct-f3", advogado_id: TELEFONE.id, ultima_atividade: agora }],
@@ -33523,6 +33604,14 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
       ok("…a lista do sistema fica guardada uns minutos", ung.pedidos.filter((p) => /situacao=todas/.test(p.busca)).length === pedidosAntes, String(pedidosAntes));
       const nada = await ficha("cv-nao-existe");
       ok("…a conversa que não existe é dita", nada.status === 404, String(nada.status));
+      // ---- 169j-bis. o nome do contato é o da ficha (15/12) ----
+      const ct = (id) => (t.sb.dados.contatos || []).find((c) => c.id === id) || {};
+      ok("169j-bis abrir a ficha põe o nome dela no contato", ct("ct-f1").nome_zorvin === "FULANA DA FICHA", JSON.stringify(ct("ct-f1")));
+      ok("…o nome do WhatsApp continua guardado", ct("ct-f1").nome === "Fulana", JSON.stringify(ct("ct-f1")));
+      ok("…quem não é aluno fica sem nome da ficha", !ct("ct-f3").nome_zorvin, JSON.stringify(ct("ct-f3")));
+      await ate(() => ct("ct-f4").nome_zorvin, 6000);
+      ok("…a rodada dá o nome da ficha a quem nunca abriu a ficha, como a ficha escreve", ct("ct-f4").nome_zorvin === "Ana Ester Teixeira dos Santos", JSON.stringify(ct("ct-f4")));
+      ok("…e o nome que a equipe deu à mão fica", ct("ct-f5").nome_zorvin === "DADO PELA EQUIPE", JSON.stringify(ct("ct-f5")));
     } finally { await t.parar(); await ung.parar(); }
   }
   // ---- 169i. quem a UNG já atendeu: só os status 1 e 2 recebem ----
