@@ -18658,7 +18658,16 @@ async function ritmoDaCaptacao() {
     const teto = tetoDoAquecimento(dia);
     if (teto !== null) { porDia = porDia === null ? teto : Math.min(porDia, teto); aquecendo = dia; }
   }
-  return { ligada: r.ligada !== false, porHora, porDia, aquecendo };
+  return { ligada: r.ligada !== false, porHora, porDia, aquecendo, mensagem: typeof r.mensagem === 'string' && r.mensagem.trim() ? r.mensagem : null };
+}
+
+/** A primeira mensagem do aluno: o texto próprio do Zorvin (097), com {nome}
+ *  (o primeiro nome do aluno) preenchido, ou a que veio do sistema da UNG.
+ *  Sem nome, "Oi, {nome}!" vira "Oi!": a vírgula e o espaço saem junto. */
+function primeiraMensagemDoAluno(aluno, modelo) {
+  if (!modelo) return String(aluno.mensagem.texto);
+  const nome = primeiroNomeDoContato({ nome_zorvin: aluno.nome });
+  return modelo.replace(/,?[ \t]*\{\s*nome\s*\}/gi, (inteiro) => (nome ? inteiro.replace(/\{[^}]*\}/, nome) : '')).trim();
 }
 
 /** O começo do dia de hoje em Brasília, como instante. */
@@ -18761,7 +18770,7 @@ async function buscarAlunosDaCaptacao() {
       if (vagas <= 0 || desligando) break;
       const antes = visto.get(String(aluno.id));
       if (antes && !podeTentarDeNovo(antes)) continue;
-      if (await enfileirarAluno(aluno, adv, antes)) { vagas -= 1; mandados += 1; espacoSorteadoMs = null; }
+      if (await enfileirarAluno(aluno, adv, antes, ritmo.mensagem)) { vagas -= 1; mandados += 1; espacoSorteadoMs = null; }
     }
     if (mandados) console.log(`Captação: ${mandados} mensagem(ns) de bolsa na fila, pelo telefone ${adv.nome}`
       + (ritmo.aquecendo ? ` (aquecimento, dia ${ritmo.aquecendo}, até ${ritmo.porDia} por dia).` : '.'));
@@ -18772,7 +18781,7 @@ async function buscarAlunosDaCaptacao() {
   }
 }
 
-async function enfileirarAluno(aluno, adv, antes) {
+async function enfileirarAluno(aluno, adv, antes, mensagemPropria = null) {
   const alunoId = String(aluno.id);
   const destino = numeroComPais(aluno.zap);
   if (!destino) return false;
@@ -18787,9 +18796,12 @@ async function enfileirarAluno(aluno, adv, antes) {
     .select('id').single();
   if (!conversa) { console.error('Captação: não consegui abrir a conversa', erroDaConversa && (erroDaConversa.code || erroDaConversa.message)); return false; }
 
+  // O texto que sai é o que fica guardado como "a mensagem que o aluno
+  // recebeu": é ele que o Quazar lê no caso, e não o do sistema da UNG.
+  const texto = primeiraMensagemDoAluno(aluno, mensagemPropria);
   const linha = {
     aluno_id: alunoId, contato_id: contato.id, conversa_id: conversa.id, advogado_id: adv.id,
-    dados: aluno, situacao: 'na_fila', erro: null, fila_id: null, informado: null,
+    dados: mensagemPropria ? { ...aluno, mensagem: { ...(aluno.mensagem || {}), texto } } : aluno, situacao: 'na_fila', erro: null, fila_id: null, informado: null,
     enfileirada_em: new Date().toISOString(), atualizado_em: new Date().toISOString(),
   };
   // A RESERVA: a linha nasce antes da fila. A outra ponte esbarra na chave.
@@ -18806,7 +18818,7 @@ async function enfileirarAluno(aluno, adv, antes) {
     if (!reservada || !reservada.length) return false;
   }
   const { data: fila, error: erroDaFila } = await supabase.from('fila_envio').insert({
-    conversa_id: conversa.id, texto: String(aluno.mensagem.texto), status: 'pendente', tipo: 'texto',
+    conversa_id: conversa.id, texto, status: 'pendente', tipo: 'texto',
     captacao_aluno_id: alunoId, enviado_por: NOME_DO_ASSISTENTE,
   }).select('id').single();
   if (!fila) {
