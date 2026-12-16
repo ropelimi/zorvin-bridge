@@ -33720,6 +33720,32 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
       ok("…e a falha pela linha não conta tentativa", l2 && l2.tentativas === 3, JSON.stringify(l2 && l2.tentativas));
     } finally { await t.parar(); await ung.parar(); }
   }
+  // ---- 169l. a primeira mensagem escrita no Zorvin (097, 16/12) ----
+  {
+    const MODELO = "Oi, {nome}! Tudo bem? 😊\n\nAqui é da UNG Itaquá. Quer que eu te mande os valores com a bolsa?";
+    const LISTA = [aluno("txt-1", "5511987650031", "ANA ESTER TEIXEIRA"), aluno("txt-2", "5511987650032", "")];
+    const ung = await subirUng(LISTA);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [], zorvin_captacao_ritmo: [{ id: true, ligada: true, mensagem: MODELO }] } });
+    try {
+      await ate(() => daCaptacao(t).length >= 2, 8000);
+      const de = (id) => (daCaptacao(t).find((f) => f.captacao_aluno_id === id) || {}).texto;
+      ok("169l com o texto próprio, sai ele, com o primeiro nome arrumado", de("txt-1") === MODELO.replace("{nome}", "Ana"), JSON.stringify(de("txt-1")));
+      ok("…sem nome, 'Oi, {nome}!' vira 'Oi!'", de("txt-2") === MODELO.replace(", {nome}", ""), JSON.stringify(de("txt-2")));
+      ok("…e não o texto do sistema da UNG", !daCaptacao(t).some((f) => /Parabéns|sistema/.test(String(f.texto)) && f.texto !== de("txt-1")) && de("txt-1") !== LISTA[0].mensagem.texto, "");
+      const l1 = (t.sb.dados.zorvin_captacao || []).find((c) => c.aluno_id === "txt-1");
+      ok("…e o que o Quazar lê como 'a mensagem que o aluno recebeu' é o texto que saiu", l1 && l1.dados && l1.dados.mensagem && l1.dados.mensagem.texto === de("txt-1"), JSON.stringify(l1 && l1.dados && l1.dados.mensagem));
+    } finally { await t.parar(); await ung.parar(); }
+  }
+  {
+    const ung = await subirUng(ALUNOS);
+    const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: [], zorvin_captacao_ritmo: [{ id: true, ligada: true, mensagem: null }] } });
+    try {
+      await ate(() => daCaptacao(t).length >= 1, 6000);
+      const f = daCaptacao(t)[0];
+      const a = ALUNOS.find((x) => x.id === f.captacao_aluno_id);
+      ok("…sem o texto próprio, vale a mensagem do sistema da UNG, como antes", f && a && f.texto === a.mensagem.texto, JSON.stringify(f && f.texto));
+    } finally { await t.parar(); await ung.parar(); }
+  }
 }
 
 console.log("\n170. O Quazar lê o histórico do cliente em todos os telefones — a ponte");
