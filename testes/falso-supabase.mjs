@@ -82,7 +82,7 @@ export function valorDoCaminho(linha, chave) {
 }
 
 /** As tabelas em que a leitura devolve só as colunas pedidas (ver o GET). */
-const COM_PROJECAO = new Set(["notas"]);
+const COM_PROJECAO = new Set(["notas", "zorvin_captacao"]);
 
 /** As escolhas do `select` que são CAMINHO de JSON, com o nome que voltam:
  *  `mid:corpo->message->>messageid` volta como `mid`; sem apelido, como a
@@ -148,6 +148,11 @@ function lerSelect(sel, esquema) {
 // esquecer é claro e imediato: a prova reprova dizendo o nome exato da coluna.
 // É o erro barato — o caro é o contrário, e é o que existia antes.
 const COLUNAS_DO_BANCO = {
+  // as do 088: com a tabela em COM_PROJECAO, a leitura pede colunas que a
+  // linha plantada pela prova não traz (o `erro`, 18/12)
+  zorvin_captacao: ["aluno_id", "contato_id", "conversa_id", "advogado_id", "fila_id", "dados",
+                    "situacao", "informado", "tentativas", "erro", "enfileirada_em", "enviada_em",
+                    "respondeu_em", "saiu_em", "atualizado_em"],
   contatos: ["id", "numero", "nome", "nome_zorvin", "foto_url", "vantoro_cliente_id",
              "vantoro_nome", "criado_em", "atualizado_em"],
   conversas: ["id", "contato_id", "advogado_id", "arquivada", "fixada", "favorita",
