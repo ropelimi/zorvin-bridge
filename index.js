@@ -18762,7 +18762,7 @@ async function buscarAlunosDaCaptacao() {
     if (!alunos.length) return;
     const ids = alunos.map((a) => String(a.id));
     const { data: jaVistos, error: erroDosVistos } = await supabase.from('zorvin_captacao')
-      .select('aluno_id, situacao, tentativas, atualizado_em').in('aluno_id', ids);
+      .select('aluno_id, situacao, tentativas, atualizado_em, erro').in('aluno_id', ids);
     if (erroDosVistos) { console.error('Captação: não consegui ler os alunos já vistos', erroDosVistos.code || erroDosVistos.message); return; }
     const visto = new Map((jaVistos || []).map((v) => [v.aluno_id, v]));
     let mandados = 0;

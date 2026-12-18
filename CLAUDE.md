@@ -2019,6 +2019,15 @@ do desbloqueio, com 10 por hora. O resto das recomendações (um número só
 para o envio, a primeira mensagem com uma pergunta e sem link, o perfil
 completo) é da UNG, e foi dito ao Rodrigo.
 
+**E quem não tem WhatsApp era tentado três vezes (18/12).** A leitura dos
+alunos já vistos não pedia a coluna `erro`, e a conferência de quem não tem
+WhatsApp (e a de quem falhou pela linha caída) nunca via o motivo: o aluno sem
+WhatsApp ia de novo à fila depois de 30 minutos, até três vezes, gastando vagas
+do limite do dia (12 tentativas em 4 alunos), e os 11 que falharam no bloqueio
+de 09/12 não voltavam à fila quando a linha voltou. Hoje a leitura pede o
+`erro`. A bancada escondia o defeito (devolvia a linha inteira): `zorvin_captacao`
+entrou em `COM_PROJECAO`.
+
 Prova: seção 169, cenas 169k (a linha caída perguntada com `p_advogado`, a
 pausa, o aquecimento de hoje e o de amanhã, o teto do dia, uma por vez, quem
 não tem WhatsApp e quem falhou pela linha). As sabotagens do argumento
