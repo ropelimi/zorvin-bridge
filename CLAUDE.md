@@ -139,7 +139,7 @@ Variáveis de ambiente (no Render):
   059, 18/11)".
 - `FAXINA` — `desligada` faz a faxina do Quazar parar inteira (o silêncio de 7
   dias, a leitura e a retomada). **Opcional: sem ela, a faxina roda de 5 em 5
-  minutos**; sem `ANTHROPIC_API_KEY`, só o silêncio de 7 dias. `FAXINA_INTERVALO_MS`
+  minutos**; sem `ANTHROPIC_API_KEY`, só o silêncio de 3 dias (eram 7 até 19/12). `FAXINA_INTERVALO_MS`
   (padrão 5 min), `FAXINA_PRIMEIRA_MS` (3 min) e `FAXINA_PAUSA_MS` (400 ms) são
   para a bancada. Ver "A faxina do Quazar (script 064, 25/11)".
 - `ATENCAO_INTERVALO_MS` e `ATENCAO_PRIMEIRA_MS` — de quanto em quanto a ponte
@@ -5586,6 +5586,32 @@ guardas, que no banco do escritório nenhuma conversa exercita hoje.
 **E o banco de teste não tinha o 026**, e por isso o 027 desistia calado (ele
 precisa do OUTROS no fim), e DÚVIDAS TRATADAS não existia: a prova reprovou a
 cena certa, e o defeito era a lista dos scripts da prova.
+
+### A faxina pausada no Acordos, e o silêncio de 3 dias (script 098, 19/12)
+
+Pedido do Rodrigo: *"Pause a finalização automática apenas para o
+departamento de Acordos. E sobre a regra de conversa parada há 7 dias, quero
+que seja alterada para conversa parada há 3 dias."*
+
+| peça | o quê |
+|---|---|
+| `zorvin_faxina_pausa` | os departamentos em que o Quazar não finaliza nada sozinho. `ate` nulo é por tempo indeterminado; com data, a pausa acaba sozinha nela. Só a ponte (e o conector) alcança |
+| a semente `faxina:pausa-acordos-098` | pausa o Acordos (slug `acordos`, ou pelo nome), uma vez. Tirado depois, rodar a pasta de novo não pausa outra vez (regra 5) |
+| `zorvin_faxina_quietas` e `zorvin_faxina_para_ler` | as do 068, sem os departamentos pausados. **São as versões de referência** (regra 5). O padrão do silêncio é 3 dias |
+| `FAXINA_DIAS_DE_SILENCIO`, no `index.js` | 3 (era 7). A ponte manda o número, e a observação e o log dizem "3 dias" |
+
+- **Voltar a finalizar no Acordos**, pelo conector:
+  `delete from zorvin_faxina_pausa where departamento_id = 1;` (ou pôr uma
+  data em `ate`).
+- **`zorvin_faxina_finalizar` não mudou**: só chega a ela o que as duas
+  oferecem, e a retomada (065) e o "Quazar responde" (069) não estão ligados no
+  Acordos. Ligando um deles lá, a pausa não os segura.
+- **O aviso de recesso de 17 e 18/12 conta como a última fala da equipe**: as
+  conversas que só o receberam começam a ser finalizadas como SEM RETORNO DO
+  CLIENTE três dias depois. O cliente que escrever reabre com protocolo novo.
+
+Prova: seção 180, dentro da 138 (num Postgres de verdade), e a 133a invertida
+para 3 dias.
 
 ### Quem pede atenção não é finalizado (script 066, 25/11)
 
