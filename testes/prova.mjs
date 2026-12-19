@@ -27414,20 +27414,20 @@ console.log("\n133. A faxina do Quazar — a rodada da ponte");
   const sistemaDe = (p) => ((p && p.system) || []).map((b) => b.text || "").join("\n");
   const pedidoDe = (p) => String((p && p.messages && p.messages[0] && p.messages[0].content) || "");
 
-  // ---- 133a. o silêncio de 7 dias, sem a chave da Anthropic ----
+  // ---- 133a. o silêncio de 3 dias, sem a chave da Anthropic ----
   {
     const banco = falsoBanco({ quietas: ["q1", "q2"], fecha: (j) => j.p_conversa === "q1" });
     const t = await subirTudo(rapido(null, { FAXINA_PAUSA_MS: "300" }), { tabelas: tabelas(), rpcs: banco.rpcs });
     await esperaAte(() => banco.chamadas.confirmar >= 1);
     const f = banco.chamadas.finalizar;
-    ok("133a sem a chave, o silêncio de 7 dias finaliza as conversas que o banco escolheu", f.length === 2
-       && f.every((x) => x.p_qual === "sem-retorno" && x.p_cliente_ate_id === null && /7 dias sem resposta do cliente/.test(x.p_obs || "")),
+    ok("133a sem a chave, o silêncio de 3 dias finaliza as conversas que o banco escolheu", f.length === 2
+       && f.every((x) => x.p_qual === "sem-retorno" && x.p_cliente_ate_id === null && /3 dias sem resposta do cliente/.test(x.p_obs || "")),
        JSON.stringify(f));
     ok("uma de cada vez, com a pausa entre elas", f.length === 2 && f[1].em - f[0].em >= 250, f.length === 2 ? `${f[1].em - f[0].em} ms` : "");
     ok("e não pede a leitura do Quazar (ela precisa da chave)", banco.chamadas.para_ler === 0 && banco.chamadas.retomadas === 0);
     ok("a retomada que já saiu é confirmada mesmo sem a chave", banco.chamadas.confirmar >= 1);
     await esperaAte(() => /faxina do Quazar: em \d+ ms/.test(t.registro.join("")), 3000);
-    ok("o log conta só a que finalizou de verdade, e só números", /1 finalizada\(s\) pelo silêncio de 7 dias/.test(t.registro.join("")),
+    ok("o log conta só a que finalizou de verdade, e só números", /1 finalizada\(s\) pelo silêncio de 3 dias/.test(t.registro.join("")),
        t.registro.join("").slice(-400));
     await espera(1800);
     ok("na volta seguinte, a finalizada não é pedida de novo", banco.chamadas.finalizar.filter((x) => x.p_conversa === "q1").length === 1);
@@ -28332,6 +28332,7 @@ create policy conversas_mexer on conversas for update to authenticated using (po
       "068-so-quem-espera-resposta-fica-e-a-equipe-e-avisada.sql", "069-o-quazar-responde-quem-espera.sql",
       "070-o-quazar-nao-escreve-para-telefone-desconectado.sql", "071-o-quazar-pede-o-nome-e-o-cpf.sql",
       "073-o-quazar-anota-se-leu-o-caso.sql", "081-as-tarefas-do-zorvin-saem.sql",
+      "098-a-faxina-pausada-por-departamento.sql",
     ].map((a) => [a.slice(0, 3), ler(a)]));
     const ESQUEMA = `
 do $$ begin
@@ -29254,6 +29255,66 @@ create policy conversas_mexer on conversas for update to authenticated using (po
         await q.query(S["068"]); await q.query(S["081"]);
         ok("e a pasta na ordem (o 068 de novo, depois o 081) deixa a rodada só com a nota", (await q.query(
           `select pg_get_functiondef('public.zorvin_atencao_avisar(integer, integer, integer)'::regprocedure) !~ 'zorvin_tarefas' as ok`)).rows[0].ok);
+      }
+
+      // ============================================================
+      //  180. A FAXINA PAUSADA POR DEPARTAMENTO, E O SILÊNCIO DE 3 DIAS
+      //  (098), no mesmo Postgres (19/12)
+      //
+      //    - num banco sem o Zorvin, nada, e diz;
+      //    - o Acordos nasce pausado; o silêncio e a leitura do Quazar não
+      //      oferecem conversa dele, e as do Sucesso do Cliente continuam;
+      //    - o silêncio de 4 dias entra com 3, e não com 7;
+      //    - a pausa com data que já passou não vale; apagar a linha volta;
+      //    - quem entrou não alcança a pausa; rodar de novo não pausa outra vez.
+      // ============================================================
+      {
+        const limpo = await bancoNovo();
+        const r0 = await guardado(() => aplicar(limpo, S["098"]));
+        ok("180a num banco sem o Zorvin, o 098 não faz nada e diz isso", /nada a fazer/.test(String(item(r0, /sem as tabelas/))), JSON.stringify(r0));
+        const q = await zorvin([...ANTES, "068"]);
+        const sac = q.tel;
+        const acordos = (await q.query("insert into advogados (nome, numero, departamento_id) values ('Acordos 1', 'AC1', 2) returning id")).rows[0].id;
+        const quieta = async (numero, tel, d) => {
+          q.tel = tel; const x = await q.conversa(numero); q.tel = sac;
+          await q.msg(x.conv, "contato", dias(d + 2)); await q.msg(x.conv, "advogado", dias(d));
+          return x;
+        };
+        const espera = async (numero, tel) => { q.tel = tel; const x = await q.esperando(numero, 5); q.tel = sac; return x; };
+        const S4 = await quieta("5571911110001", sac, 4);
+        const A4 = await quieta("5571911110002", acordos, 4);
+        const SE = await espera("5571911110003", sac);
+        const AE = await espera("5571911110004", acordos);
+        const quietas = async (d) => lista((await q.query("select zorvin_faxina_quietas($1, 2000) q", [d])).rows[0].q).map((x) => x.conversa_id);
+        const lendo = async () => lista((await q.query("select zorvin_faxina_para_ler(2000, 2) q")).rows[0].q).map((x) => x.conversa_id);
+        ok("(antes do 098, o Acordos entra no silêncio e na leitura)", (await quietas(3)).includes(A4.conv) && (await lendo()).includes(AE.conv));
+        const conf = await guardado(() => aplicar(q, S["098"]));
+        ok("180b o 098 aplica, e a conferência não acusa defeito", lista(conf).length > 0 && !defeito(conf), JSON.stringify(conf));
+        ok("e diz que o Acordos está pausado, sem data", /Acordos \(sem data/.test(String(item(conf, /pausada/))), JSON.stringify(conf));
+        const q3 = await quietas(3);
+        ok("180c o silêncio não oferece a conversa do Acordos", !q3.includes(A4.conv), JSON.stringify(q3));
+        ok("e oferece a do Sucesso do Cliente, parada há 4 dias", q3.includes(S4.conv), JSON.stringify(q3));
+        ok("com 7 dias, a de 4 dias não entraria", !(await quietas(7)).includes(S4.conv));
+        ok("o padrão do silêncio é 3 dias", (await q.query(
+          "select pg_get_function_arguments('public.zorvin_faxina_quietas(integer, integer)'::regprocedure) a")).rows[0].a.includes("DEFAULT 3"));
+        const l = await lendo();
+        ok("180d a leitura do Quazar não oferece o Acordos, e oferece o Sucesso do Cliente", !l.includes(AE.conv) && l.includes(SE.conv), JSON.stringify(l));
+        await q.query("update zorvin_faxina_pausa set ate = now() - interval '1 minute' where departamento_id = 2");
+        ok("180e a pausa com data que já passou não vale", (await quietas(3)).includes(A4.conv) && (await lendo()).includes(AE.conv));
+        await q.query("update zorvin_faxina_pausa set ate = now() + interval '1 day' where departamento_id = 2");
+        ok("e a que ainda não passou vale", !(await quietas(3)).includes(A4.conv));
+        await q.query("delete from zorvin_faxina_pausa where departamento_id = 2");
+        ok("apagar a linha volta a finalizar no Acordos", (await quietas(3)).includes(A4.conv));
+        const ler = await comoPessoa(q, U.ana, async () => guardado(() => q.query("select * from zorvin_faxina_pausa")));
+        ok("180f quem entrou não lê a pausa", ler.codigo === "42501", JSON.stringify(ler.codigo ? ler : { linhas: ler.rowCount }));
+        const chama = await comoPessoa(q, U.ana, async () => guardado(() => q.query("select zorvin_faxina_quietas(3, 5)")));
+        ok("nem chama o silêncio", chama.codigo === "42501", JSON.stringify(chama.codigo ? chama : "chamou"));
+        const de2 = await guardado(() => aplicar(q, S["098"]));
+        ok("180g rodar de novo não acusa defeito", lista(de2).length > 0 && !defeito(de2), JSON.stringify(de2));
+        ok("nem pausa outra vez o Acordos que foi tirado (a semente)", (await quietas(3)).includes(A4.conv));
+        await q.query(S["068"]); await q.query(S["098"]);
+        await q.query("insert into zorvin_faxina_pausa (departamento_id) values (2)");
+        ok("e a pasta na ordem (o 068 de novo, depois o 098) mantém a pausa", !(await quietas(3)).includes(A4.conv));
       }
     } finally {
       for (const cl of clientes) await cl.end().catch(() => {});

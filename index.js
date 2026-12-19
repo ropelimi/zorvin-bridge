@@ -15991,7 +15991,7 @@ setInterval(() => { avisarQuemPedeAtencao().catch(() => {}); }, ATENCAO_AVISOS_I
 //  - SEM O 064, a função que falta desliga a faxina até a ponte reiniciar,
 //    com uma linha no log; um tropeço qualquer do banco NÃO desliga.
 //  - `FAXINA=desligada` desliga tudo sem mexer no código.
-//  - Sem `ANTHROPIC_API_KEY`, só o silêncio de 7 dias roda.
+//  - Sem `ANTHROPIC_API_KEY`, só o silêncio de 3 dias (eram 7 até 19/12) roda.
 //  - NO LOG, SÓ NÚMEROS.
 //
 //  `FAXINA_INTERVALO_MS`, `FAXINA_PRIMEIRA_MS` e `FAXINA_PAUSA_MS` são
@@ -16004,7 +16004,7 @@ const FAXINA_INTERVALO_MS = Number(process.env.FAXINA_INTERVALO_MS) || 5 * 60 * 
 const FAXINA_PRIMEIRA_MS = Number(process.env.FAXINA_PRIMEIRA_MS) || 3 * 60 * 1000;
 const FAXINA_PAUSA_MS = String(process.env.FAXINA_PAUSA_MS || '').trim() !== ''
   && Number.isFinite(Number(process.env.FAXINA_PAUSA_MS)) ? Number(process.env.FAXINA_PAUSA_MS) : 400;
-const FAXINA_DIAS_DE_SILENCIO = 7;
+const FAXINA_DIAS_DE_SILENCIO = 3;  // eram 7 até 19/12 (o 098); o Acordos está pausado lá
 const FAXINA_DIAS_PARA_LER = 2;
 const FAXINA_DIAS_DA_RETOMADA = 30;
 const FAXINA_QUIETAS_POR_VOLTA = 50;
