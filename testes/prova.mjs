@@ -30168,6 +30168,7 @@ console.log("\n146. O Sugerir resposta: só a mensagem, e com o caso do cliente"
     const S021 = ler("021-a-resposta-fora-do-horario.sql"), S055 = ler("055-o-quazar-a-noite-em-ensaio.sql");
     const S059 = ler("059-o-quazar-a-noite-valendo.sql"), S061 = ler("061-o-quazar-de-dia-no-sac.sql");
     const S070 = ler("070-o-quazar-nao-escreve-para-telefone-desconectado.sql"), S072 = ler("072-o-quazar-de-dia-valendo.sql");
+    const S099 = ler("099-o-quazar-de-dia-sem-estourar-o-tempo.sql");
     const LINHA_CAIDA = (() => {
       const i = S070.indexOf("create or replace function public.zorvin_linha_caida_desde");
       const j = S070.indexOf("$f$$x$", i);
@@ -30343,6 +30344,47 @@ create or replace function zorvin_chave_do_assunto(p text) returns text language
          ((await de(3)) || {}).modo === "valendo", JSON.stringify(await pend()));
       const modoSac = (await c.query("select modo from zorvin_quazar_de_dia where advogado_id = $1", [T.sac])).rows[0].modo;
       ok("e o SAC desligado continua desligado", modoSac === "desligado", modoSac);
+
+      // ---- 147h. o 099: a linha caída uma vez por telefone (22/12) ----
+      // Em produção ela era perguntada uma vez por conversa, e a lista
+      // estourava o tempo do banco (8 s). Aqui um contador conta as chamadas.
+      {
+        const limpo = await bancoNovo();
+        const rl = await guardado(() => aplicar(limpo, S099));
+        ok("147h num banco limpo, o 099 não faz nada e diz isso", /nada a fazer/.test(String(item(rl, /sem as tabelas/))), JSON.stringify(rl));
+        const sem72 = await bancoNovo();
+        await antesDo072(sem72);
+        const r72 = await guardado(() => aplicar(sem72, S099));
+        ok("e sem o 072, diz que falta", /rode-os antes/.test(String(item(r72, /falta o 061, o 070 ou o 072/))), JSON.stringify(r72));
+      }
+      const c99 = await guardado(() => aplicar(c, S099));
+      ok("o 099 aplica, e a conferência não acusa defeito", lista(c99).length > 0 && !defeito(c99), JSON.stringify(c99));
+      await c.query(`create table conta_caida (advogado_id uuid);
+        alter function zorvin_linha_caida_desde(uuid) rename to zorvin_linha_caida_original;
+        create function zorvin_linha_caida_desde(p uuid) returns timestamptz language plpgsql as $f$
+          begin insert into conta_caida values (p); return zorvin_linha_caida_original(p); end $f$;`);
+      await c.query("update zorvin_quazar_de_dia set modo = 'valendo' where advogado_id in ($1, $2)", [T.sac, T.aud]);
+      await c.query("update zorvin_quazar_de_dia set modo = 'ensaio' where advogado_id = $1", [T.comercial]);
+      for (const n of [4, 5, 6]) await contato(n);
+      await conversa(4, T.aud); await conversa(5, T.aud); await conversa(6, T.comercial);
+      await msg(4, "contato", 9); await msg(5, "contato", 8); await msg(6, "contato", 7);
+      await c.query("delete from conta_caida");
+      const p99 = await pend();
+      const ids99 = p99.map((x) => x.conversa_id);
+      ok("as conversas continuam entrando (SAC, Audiências e o Comercial em ensaio)",
+         [1, 3, 4, 5, 6].every((n) => ids99.includes(C(n))), JSON.stringify(p99));
+      const chamadas = (await c.query("select advogado_id::text a, count(*)::int n from conta_caida group by 1 order by 1")).rows;
+      ok("e a linha caída é perguntada uma vez por telefone que vale, e não por conversa",
+         chamadas.length === 2 && chamadas.every((x) => x.n === 1), JSON.stringify(chamadas));
+      ok("e o telefone em ensaio nem é perguntado", !chamadas.some((x) => x.a === T.comercial), JSON.stringify(chamadas));
+      await c.query(`insert into fila_envio (conversa_id, texto, status, erro_detalhe, criado_em)
+                     values ($1, 'x', 'erro', 'WhatsApp disconnected: session is not reconnectable', now())`, [C(3)]);
+      const p99b = (await pend()).map((x) => x.conversa_id);
+      ok("e a linha caída tira todas as conversas daquele telefone, e só dele",
+         ![3, 4, 5].some((n) => p99b.includes(C(n))) && p99b.includes(C(1)) && p99b.includes(C(6)), JSON.stringify(p99b));
+      const nada = (await c.query("delete from conta_caida; select zorvin_quazar_de_dia_pendentes(50, 999999) p")).length;
+      const semCand = (await c.query("select count(*)::int n from conta_caida")).rows[0].n;
+      ok("sem nenhuma candidata, a linha caída não é perguntada", semCand === 0, `${semCand} chamadas (${nada})`);
     } catch (e) {
       ok("a seção 147 rodou até o fim", false, e.message);
     } finally {

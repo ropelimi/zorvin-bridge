@@ -6655,6 +6655,33 @@ valendo"), e a hora da mensagem lida pelo `pg` perdia os microssegundos (a
 lição do 050) e não cobria a mensagem. Hoje a 147 procura a linha pelo nome
 dela, e a hora vai pelo banco.
 
+### O Quazar de dia estourava o tempo do banco (script 099, 22/12)
+
+Relato do Rodrigo, com a foto da aba "Novas" do SAC: dois clientes de 18/12
+sem resposta. **Medido em 22/12:** desde 25/11 (o 072) o Quazar de dia não
+escreveu nada. `zorvin_quazar_de_dia_pendentes` levava uns 30 segundos, e o
+banco desiste de toda pergunta da ponte em 8 (o `statement_timeout` do papel
+`authenticator`, que fala pelo PostgREST): em 18/12, das 12h às 19h de
+Brasília, ela voltou com erro (500) 1.672 vezes. Ninguém viu, porque a rodada
+só escreve no log o que deu certo.
+
+**A causa:** a guarda da linha caída (070), `zorvin_linha_caida_desde`, era
+chamada uma vez por conversa em "Novas" dos telefones que valem (73), e cada
+chamada custa uns 0,2 s (ela varre a fila de envio).
+
+`sql/automaticos/099-o-quazar-de-dia-sem-estourar-o-tempo.sql`: as mesmas
+regras, em duas etapas (as conversas que passam nas regras baratas, e depois
+a linha caída uma vez por telefone que vale e tem candidata). Medido em
+produção: de 30 s para uns 2 s. **É a versão de referência da função** (regra
+5).
+
+**A régua que fica:** toda função que a ponte chama pelo PostgREST tem 8
+segundos. Uma função cara (como a linha caída) não vai dentro do `where` de
+uma consulta por linha: chame-a uma vez por chave, depois dos filtros baratos.
+
+Prova: seção 147, cena 147h (um contador conta as chamadas da linha caída: uma
+por telefone que vale, nenhuma no ensaio, nenhuma sem candidata).
+
 ### O nome que o cliente disse, e de dia sem se apresentar (25/11)
 
 Relato do Rodrigo, com a foto de um ensaio do Quazar de dia: o contato não
