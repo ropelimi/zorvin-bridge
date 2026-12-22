@@ -9868,11 +9868,14 @@ console.log("\n62. O copiloto sugere a resposta, ao clicar");
   // ---- 62c. o modelo se troca pela variável ----
   {
     const claude = await subirClaude();
-    const t = await subirTudo(daAnthropic(claude, { COPILOTO_MODELO: "claude-sonnet-5-5" }), { tabelas: tabelas() });
+    // DESDE 22/12 a sugestão segue QUAZAR_MODELO_REVISADO (o Haiku, se ninguém
+    // mudar), e o COPILOTO_MODELO fica com o que vai direto ao cliente.
+    const t = await subirTudo(daAnthropic(claude, { COPILOTO_MODELO: "claude-sonnet-5-5", QUAZAR_MODELO_REVISADO: "claude-opus-5-5" }), { tabelas: tabelas() });
     await pedir(t, 1);
     const e = await estado(t);
-    ok("COPILOTO_MODELO troca o modelo sem mexer no código",
-       claude.pedidos[0] && claude.pedidos[0].corpo.model === "claude-sonnet-5-5" && e.modelo === "claude-sonnet-5-5",
+    ok("QUAZAR_MODELO_REVISADO troca o modelo da sugestão sem mexer no código, e o estado diz os dois",
+       claude.pedidos[0] && claude.pedidos[0].corpo.model === "claude-opus-5-5" && e.modelo_revisado === "claude-opus-5-5"
+       && e.modelo === "claude-sonnet-5-5",
        JSON.stringify([claude.pedidos[0] && claude.pedidos[0].corpo.model, e]));
     await t.parar(); await claude.parar();
   }
@@ -9896,8 +9899,9 @@ console.log("\n62. O copiloto sugere a resposta, ao clicar");
       ["sem crédito, do jeito antigo (400 com 'credit balance')",
        [{ status: 400, tipo: "invalid_request_error", mensagem: "Your credit balance is too low to access the Anthropic API." }],
        /sem crédito/, /platform\.claude\.com/, 1],
+      // A sugestão segue QUAZAR_MODELO_REVISADO desde 22/12, e a frase aponta ela.
       ["modelo que não existe (404)", [{ status: 404, tipo: "not_found_error", mensagem: "model: claude-x" }],
-       /não reconheceu o modelo/, /COPILOTO_MODELO/, 1],
+       /não reconheceu o modelo/, /QUAZAR_MODELO_REVISADO/, 1],
       ["limite de uso (429), sem insistir", [{ status: 429, tipo: "rate_limit_error" }], /limite de uso/, /um minuto/, 1],
       ["sobrecarregada duas vezes (529): uma segunda tentativa, e a frase",
        [{ status: 529, tipo: "overloaded_error" }, { status: 529, tipo: "overloaded_error" }], /sobrecarregada/, /529/, 2],
@@ -23967,8 +23971,11 @@ console.log("\n115. O gasto do Quazar — os bastidores no Haiku e o gasto de ca
     zorvin_uso_da_ia: [],
     ...extra,
   });
+  // O SONNET TAMBÉM NO QUE A EQUIPE REVISA, só nesta seção (QUAZAR_MODELO_REVISADO):
+  // as contas de custo abaixo são do Sonnet. O padrão de verdade (o Haiku
+  // nessas três rotas, 22/12) é a 115n.
   const comChave = (claude, extra = {}) => ({ ANTHROPIC_API_KEY: "sk-ant-de-mentira", ANTHROPIC_API_URL: claude.url,
-    COPILOTO_MODELO: "claude-sonnet-5-5", ...extra });
+    COPILOTO_MODELO: "claude-sonnet-5-5", QUAZAR_MODELO_REVISADO: "claude-sonnet-5-5", ...extra });
   const post = (t, rota, corpo) => fetch(`http://127.0.0.1:${t.porta}${rota}`, {
     method: "POST", headers: { Authorization: "Bearer jwt-bom", "Content-Type": "application/json" }, body: JSON.stringify(corpo),
   }).then(async (r) => ({ status: r.status, corpo: await r.json().catch(() => null) })).catch((e) => ({ status: 0, corpo: { erro: e.message } }));
@@ -23996,6 +24003,33 @@ console.log("\n115. O gasto do Quazar — os bastidores no Haiku e o gasto de ca
     await t2.parar(); await claude.parar();
   }
 
+  // ---- 115n. o que a equipe revisa vai ao Haiku; o que vai direto ao cliente, não (22/12) ----
+  {
+    const claude = await subirClaude();
+    cena.status = 200; cena.stop = "end_turn"; cena.uso = { input_tokens: 10, output_tokens: 1 };
+    const t = await subirTudo(comChave(claude, { QUAZAR_MODELO_REVISADO: "" }), { tabelas: tabelas() });
+    const e = await estadoDa(t);
+    ok("115n sem QUAZAR_MODELO_REVISADO, o estado diz o Haiku no que a equipe revisa, e o Sonnet no resto",
+       e.modelo_revisado === "claude-haiku-5-5" && e.modelo === "claude-sonnet-5-5", JSON.stringify(e));
+    const ultimo = () => (claude.pedidos[claude.pedidos.length - 1] || {}).model;
+    const r1 = await post(t, "/copiloto/sugerir", { conversa_id: "c1" });
+    const m1 = ultimo();
+    const r2 = await post(t, "/copiloto/ajustar", { conversa_id: "c1", sugestao: "Oi", pedido: "mais curto" });
+    const m2 = ultimo();
+    const r3 = await post(t, "/copiloto/melhorar", { conversa_id: "c1", texto: "bom dia tudo certo" });
+    const m3 = ultimo();
+    ok("a sugestão, o \"Pedir uma mudança\" e o \"Melhorar o texto\" vão ao Haiku",
+       r1.status === 200 && r2.status === 200 && r3.status === 200 && m1 === "claude-haiku-5-5" && m2 === "claude-haiku-5-5" && m3 === "claude-haiku-5-5",
+       JSON.stringify([r1.status, r2.status, r3.status, m1, m2, m3]));
+    const r4 = await post(t, "/copiloto/resumir", { conversa_id: "c1" });
+    ok("e o resumo continua no COPILOTO_MODELO", r4.status === 200 && ultimo() === "claude-sonnet-5-5", JSON.stringify([r4.status, ultimo()]));
+    await esperaAte(() => usos(t).length >= 4);
+    ok("e o registro do gasto anota o Haiku nas três",
+       usos(t).filter((x) => ["sugerir", "ajustar", "melhorar"].includes(x.rota)).every((x) => x.modelo === "claude-haiku-5-5")
+       && usos(t).filter((x) => ["sugerir", "ajustar", "melhorar"].includes(x.rota)).length === 3, JSON.stringify(usos(t).map((x) => [x.rota, x.modelo])));
+    await t.parar(); await claude.parar();
+  }
+
   // ---- 115b. a sugestão continua no COPILOTO_MODELO, e a chamada é anotada ----
   {
     const claude = await subirClaude();
@@ -24005,7 +24039,7 @@ console.log("\n115. O gasto do Quazar — os bastidores no Haiku e o gasto de ca
     const t = await subirTudo(comChave(claude), { tabelas: tabelas() });
     const r = await post(t, "/copiloto/sugerir", { conversa_id: "c1" });
     ok("115b a sugestão sai", r.status === 200 && r.corpo && r.corpo.sugestao, JSON.stringify(r));
-    ok("e vai ao COPILOTO_MODELO (o Sonnet do escritório), e não ao modelo dos bastidores",
+    ok("e vai ao modelo do que a equipe revisa (aqui o Sonnet, pela QUAZAR_MODELO_REVISADO), e não ao dos bastidores",
        claude.pedidos[0] && claude.pedidos[0].model === "claude-sonnet-5-5", JSON.stringify(claude.pedidos[0] && claude.pedidos[0].model));
     await esperaAte(() => usos(t).length >= 1);
     const u = usos(t)[0] || {};
@@ -24026,7 +24060,7 @@ console.log("\n115. O gasto do Quazar — os bastidores no Haiku e o gasto de ca
     cena.uso = { input_tokens: 10, output_tokens: 1 };
     const a = await post(t, "/copiloto/ajustar", { conversa_id: "c1", sugestao: "Oi", pedido: "mais curto" });
     const pa = claude.pedidos[claude.pedidos.length - 1] || {};
-    ok("115c o \"Pedir uma mudança\" vai ao COPILOTO_MODELO", a.status === 200 && pa.model === "claude-sonnet-5-5", JSON.stringify([a.status, pa.model]));
+    ok("115c o \"Pedir uma mudança\" vai ao mesmo modelo da sugestão", a.status === 200 && pa.model === "claude-sonnet-5-5", JSON.stringify([a.status, pa.model]));
     // DE VOLTA A 1 HORA (01/12): com as lições numa parte própria, a lição que
     // ele ensina reescreve só ela, e a maioria das chamadas vem dentro de uma
     // hora da anterior (medido de 24/11 a 01/12).
@@ -24177,7 +24211,7 @@ console.log("\n115. O gasto do Quazar — os bastidores no Haiku e o gasto de ca
   {
     const claude = await subirClaude();
     cena.uso = { input_tokens: 100, output_tokens: 10 };
-    const t = await subirTudo(comChave(claude, { COPILOTO_MODELO: "claude-modelo-de-amanha" }), { tabelas: tabelas() });
+    const t = await subirTudo(comChave(claude, { QUAZAR_MODELO_REVISADO: "claude-modelo-de-amanha" }), { tabelas: tabelas() });
     const r = await post(t, "/copiloto/sugerir", { conversa_id: "c1" });
     await esperaAte(() => usos(t).length >= 1);
     const u = usos(t)[0] || {};
@@ -25136,7 +25170,7 @@ console.log("\n121. O \"Sugerir resposta\" pesquisa na internet");
   {
     const claude = await subirClaude();
     cena.pausa = false; cena.pesquisa = true;
-    const t = await subirTudo(comChave(claude, { COPILOTO_MODELO: "claude-sonnet-5-5" }), { tabelas: tabelas() });
+    const t = await subirTudo(comChave(claude, { COPILOTO_MODELO: "claude-sonnet-5-5", QUAZAR_MODELO_REVISADO: "claude-sonnet-5-5" }), { tabelas: tabelas() });
     const r = await post(t, "/copiloto/sugerir", { conversa_id: "c1" });
     const p = claude.pedidos[0] || {};
     const ferr = ((p.tools) || [])[0] || {};
@@ -25186,7 +25220,8 @@ console.log("\n121. O \"Sugerir resposta\" pesquisa na internet");
   {
     const claude = await subirClaude();
     cena.pausa = false; cena.pesquisa = false;
-    const t = await subirTudo(comChave(claude, { COPILOTO_MODELO: "claude-haiku-5-5" }), { tabelas: tabelas() });
+    // SEM QUAZAR_MODELO_REVISADO a sugestão já vai ao Haiku (22/12), mesmo com o Sonnet no COPILOTO_MODELO.
+    const t = await subirTudo(comChave(claude, { COPILOTO_MODELO: "claude-sonnet-5-5" }), { tabelas: tabelas() });
     const r = await post(t, "/copiloto/sugerir", { conversa_id: "c1" });
     const ferr = ((claude.pedidos[0] || {}).tools || [])[0] || {};
     ok("121c no Haiku, a ferramenta de antes", ferr.type === "web_search_20250305", JSON.stringify(ferr));
