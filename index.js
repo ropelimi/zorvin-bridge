@@ -10365,6 +10365,18 @@ const COPILOTO_MODELO = String(process.env.COPILOTO_MODELO || '').trim() || 'cla
 // à noite e o funil continuam no COPILOTO_MODELO. Trocável por
 // QUAZAR_MODELO_BASTIDORES sem publicar nada.
 const QUAZAR_MODELO_BASTIDORES = String(process.env.QUAZAR_MODELO_BASTIDORES || '').trim() || 'claude-haiku-5-5';
+// O QUE A EQUIPE LÊ ANTES DE ENVIAR VAI PARA O HAIKU (22/12). Pedido do
+// Rodrigo ("Trocar"), depois de a comparação dos modelos (089) ser julgada:
+// nos 268 pares do "responder quem espera", o Sonnet venceu 135 e o Haiku 60
+// (73 empates), e o Haiku errou feio em cerca de 16% das respostas, contra 5%
+// do Sonnet. Por isso o que vai DIRETO ao cliente (a noite, o dia, quem
+// espera, o subsídio) continua no COPILOTO_MODELO. Vão para o Haiku só as
+// três rotas em que a atendente lê e edita antes de enviar: o "Sugerir
+// resposta", o "Pedir uma mudança" e o "Melhorar o texto". Na semana de 14 a
+// 20/12 elas custaram uns US$ 17 no Sonnet; o Haiku custa cerca de um
+// dezesseis avos por resposta. Trocável por QUAZAR_MODELO_REVISADO sem publicar
+// nada (pôr o Sonnet ali desfaz a troca).
+const QUAZAR_MODELO_REVISADO = String(process.env.QUAZAR_MODELO_REVISADO || '').trim() || 'claude-haiku-5-5';
 // O NOME DO ASSISTENTE (05/11): o copiloto ganhou nome e rosto. Ele é o
 // QUAZAR, o assistente oficial do Zorvin, um pato malandro de óculos escuros
 // (o "quá" foi o primeiro som de aviso do Zorvin). O nome vai nas frases que
@@ -11145,7 +11157,7 @@ function textoDaSugestao(corpo) {
 }
 
 /** A frase de cada recusa da Anthropic — dita para quem atende, com o que fazer. */
-function explicarFalhaDaAnthropic(status, corpo, { bastidores = false } = {}) {
+function explicarFalhaDaAnthropic(status, corpo, { bastidores = false, revisado = false } = {}) {
   const erro = (corpo && corpo.error) || {};
   const detalhe = String(erro.message || '').slice(0, 160);
   if (status === 401) {
@@ -11160,7 +11172,8 @@ function explicarFalhaDaAnthropic(status, corpo, { bastidores = false } = {}) {
   if (status === 403) return 'A chave da Anthropic não tem permissão para usar este modelo. Confira a conta em platform.claude.com.';
   if (status === 404) {
     // A VARIÁVEL CERTA (08/11): as tarefas de bastidor têm a sua.
-    const [modelo, variavel] = bastidores ? [QUAZAR_MODELO_BASTIDORES, 'QUAZAR_MODELO_BASTIDORES'] : [COPILOTO_MODELO, 'COPILOTO_MODELO'];
+    const [modelo, variavel] = bastidores ? [QUAZAR_MODELO_BASTIDORES, 'QUAZAR_MODELO_BASTIDORES']
+      : revisado ? [QUAZAR_MODELO_REVISADO, 'QUAZAR_MODELO_REVISADO'] : [COPILOTO_MODELO, 'COPILOTO_MODELO'];
     return `A Anthropic não reconheceu o modelo "${modelo}". Confira a variável ${variavel} na Render, ou apague-a para usar o padrão.`;
   }
   if (status === 429) return 'O limite de uso da conta da Anthropic foi atingido agora. Tente de novo em um minuto.';
@@ -11588,7 +11601,7 @@ async function sugerirResposta(jwt, conversaId) {
   // A PESQUISA NA INTERNET (19/11): as regras de quando usar vão no fim das
   // regras de sempre (um texto fixo, que o cache guarda junto), e a
   // ferramenta no pedido.
-  const pesquisa = ferramentaDePesquisa();
+  const pesquisa = ferramentaDePesquisa(QUAZAR_MODELO_REVISADO);
   const regras = pesquisa ? `${COPILOTO_REGRAS}\n\n${COPILOTO_REGRAS_DA_PESQUISA}` : COPILOTO_REGRAS;
   // O DOCUMENTO DO ANDAMENTO (26/11): a ferramenta só vai quando o caso tem
   // andamento com documento no LegalMail, e a IA só a usa se precisar.
@@ -11601,18 +11614,18 @@ async function sugerirResposta(jwt, conversaId) {
   const montar = () => pedidoDoCopiloto({ mensagens, marcos: lido.marcos, departamento: departamento.nome, grupo, exemplos, caso: grupo ? null : caso, ident });
   const opcoesDaSugestao = comAFerramentaDoDocumento(pesquisa ? { ...PEDIDO_DA_SUGESTAO, tools: [pesquisa] } : PEDIDO_DA_SUGESTAO, documento);
   let r = await pedirAoClaude(sistemaDaSugestao, pedidoComArquivos(montar(), arquivos.abertos), opcoesDaSugestao,
-    { rota: 'sugerir', prazoMs: pesquisa || (documento && documento.temDocumento) || arquivos.abertos.length ? 90000 : 45000, ferramentas: documento && documento.executores });
+    { rota: 'sugerir', modelo: QUAZAR_MODELO_REVISADO, prazoMs: pesquisa || (documento && documento.temDocumento) || arquivos.abertos.length ? 90000 : 45000, ferramentas: documento && documento.executores });
   if (r.status === 400 && arquivos.abertos.length) {
     // A ANTHROPIC RECUSOU OS ARQUIVOS: a sugestão sai sem eles.
     console.warn('copiloto: a Anthropic recusou os arquivos (400) — sugiro sem eles.');
     esquecerArquivos(arquivos);
     r = await pedirAoClaude(sistemaDaSugestao, montar(), opcoesDaSugestao,
-      { rota: 'sugerir', prazoMs: pesquisa || (documento && documento.temDocumento) ? 90000 : 45000, ferramentas: documento && documento.executores });
+      { rota: 'sugerir', modelo: QUAZAR_MODELO_REVISADO, prazoMs: pesquisa || (documento && documento.temDocumento) ? 90000 : 45000, ferramentas: documento && documento.executores });
   }
   if (!r.ok) {
     console.error(`copiloto: a Anthropic respondeu ${r.status}`,
       JSON.stringify((r.corpo && r.corpo.error) || {}).slice(0, 300));
-    return { status: 502, corpo: { ok: false, erro: explicarFalhaDaAnthropic(r.status, r.corpo) } };
+    return { status: 502, corpo: { ok: false, erro: explicarFalhaDaAnthropic(r.status, r.corpo, { revisado: true }) } };
   }
   if (r.corpo && r.corpo.stop_reason === 'refusal') {
     return { status: 502, corpo: { ok: false,
@@ -11961,16 +11974,16 @@ async function ajustarSugestao(jwt, usuario, conversaId, mensagemDeAgora, pedido
     caso: grupo ? null : caso });
   const opcoesDoAjuste = { ...PEDIDO_DA_SUGESTAO, output_config: { ...PEDIDO_DA_SUGESTAO.output_config, format: formatoDoAjuste() } };
   let r = await pedirAoClaude(sistemaDoAjuste, pedidoComArquivos(montar(), arquivos.abertos), opcoesDoAjuste,
-    { rota: 'ajustar', ...(arquivos.abertos.length ? { prazoMs: 90000 } : {}) });
+    { rota: 'ajustar', modelo: QUAZAR_MODELO_REVISADO, ...(arquivos.abertos.length ? { prazoMs: 90000 } : {}) });
   if (r.status === 400 && arquivos.abertos.length) {
     console.warn('copiloto: a Anthropic recusou os arquivos (400) — mudo a mensagem sem eles.');
     esquecerArquivos(arquivos);
-    r = await pedirAoClaude(sistemaDoAjuste, montar(), opcoesDoAjuste, { rota: 'ajustar' });
+    r = await pedirAoClaude(sistemaDoAjuste, montar(), opcoesDoAjuste, { rota: 'ajustar', modelo: QUAZAR_MODELO_REVISADO });
   }
   if (!r.ok) {
     console.error(`copiloto: a Anthropic respondeu ${r.status}`,
       JSON.stringify((r.corpo && r.corpo.error) || {}).slice(0, 300));
-    return { status: 502, corpo: { ok: false, erro: explicarFalhaDaAnthropic(r.status, r.corpo) } };
+    return { status: 502, corpo: { ok: false, erro: explicarFalhaDaAnthropic(r.status, r.corpo, { revisado: true }) } };
   }
   if (r.corpo && r.corpo.stop_reason === 'refusal') {
     return { status: 502, corpo: { ok: false,
@@ -12045,6 +12058,9 @@ app.get('/copiloto/estado', (req, res) => {
              // O MODELO DAS TAREFAS DE BASTIDOR (08/11): aprender e ler as
              // respostas aos avisos.
              modelo_bastidores: QUAZAR_MODELO_BASTIDORES,
+             // O MODELO DO QUE A EQUIPE REVISA (22/12): a sugestão, o "Pedir
+             // uma mudança" e o "Melhorar o texto".
+             modelo_revisado: QUAZAR_MODELO_REVISADO,
              resumo: true,
              // A IA QUE MOVE O FUNIL (02/11): `funil` diz se ESTA ponte move o
              // funil (falso com FUNIL_IA=desligada). A ponte de antes não manda
@@ -12256,11 +12272,11 @@ async function melhorarTexto(jwt, conversaId, texto) {
   const { mensagens, manual, rapidas, departamento, licoes, aprendido, grupo, exemplos } = lido;
   const r = await pedirAoClaude([sistemaDoCopiloto(manual, rapidas, licoes), notasDoCopiloto(aprendido)],
     pedidoDaMelhoria({ mensagens, marcos: lido.marcos, departamento: departamento.nome, grupo, texto, exemplos }),
-    PEDIDO_DA_SUGESTAO, { rota: 'melhorar' });
+    PEDIDO_DA_SUGESTAO, { rota: 'melhorar', modelo: QUAZAR_MODELO_REVISADO });
   if (!r.ok) {
     console.error(`copiloto: a Anthropic respondeu ${r.status}`,
       JSON.stringify((r.corpo && r.corpo.error) || {}).slice(0, 300));
-    return { status: 502, corpo: { ok: false, erro: explicarFalhaDaAnthropic(r.status, r.corpo) } };
+    return { status: 502, corpo: { ok: false, erro: explicarFalhaDaAnthropic(r.status, r.corpo, { revisado: true }) } };
   }
   if (r.corpo && r.corpo.stop_reason === 'refusal') {
     return { status: 502, corpo: { ok: false,

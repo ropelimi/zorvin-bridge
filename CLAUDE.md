@@ -93,6 +93,10 @@ Variáveis de ambiente (no Render):
 - `QUAZAR_MODELO_BASTIDORES` — o modelo das tarefas de bastidor do Quazar
   (ler as conversas para aprender e ler as respostas aos avisos). **Opcional**,
   padrão `claude-haiku-5-5`. Ver "O gasto do Quazar (script 058, 08/11)".
+- `QUAZAR_MODELO_REVISADO` — o modelo do que a equipe lê antes de enviar: o
+  "Sugerir resposta", o "Pedir uma mudança" e o "Melhorar o texto".
+  **Opcional**, padrão `claude-haiku-5-5`. Pôr `claude-sonnet-5-5` desfaz a
+  troca sem publicar nada. Ver "O que a equipe revisa vai para o Haiku (22/12)".
 - `ANEXO_TETO_MB` — acima de quantos MB um anexo recebido não é baixado.
   **Opcional**, padrão 50, que é o que a memória da ponte aguenta com folga.
   Ver "A memória da ponte", abaixo.
@@ -7204,6 +7208,34 @@ abriu"), o certo é voltar a mandá-la só quando há documento.
 Prova: seção 153b (invertida: a ferramenta vai sem marca e recusa sem
 perguntar ao Vantoro; com e sem documento, ferramentas e sistema iguais byte a
 byte) e 153f (na pausa do Vantoro, ela vai sem nada marcado).
+
+#### O que a equipe revisa vai para o Haiku (22/12)
+
+Pedido do Rodrigo: *"Você pode fazer essa comparação dos 268 pares?"*, e
+depois, com o resultado, *"Trocar"*. A comparação (089) foi julgada às cegas,
+pelas regras do "responder quem espera", sem a coluna `escolha` ser tocada:
+o Sonnet venceu 135 pares, o Haiku 60, e 73 empataram; o Haiku errou feio
+(respondeu a quem só disse "ok", pediu de novo documento já enviado, errou
+data e saudação, contou resultado que é da equipe) em cerca de 16% das
+respostas, contra 5% do Sonnet. Julgados de novo 44 pares com a ordem
+trocada, a diferença caiu, mas o Haiku seguiu com o dobro de erros graves.
+
+**Decidido:** o que vai DIRETO ao cliente (a noite, o dia, quem espera, o
+subsídio) continua no `COPILOTO_MODELO`, e o resumo também, como estava. Vão para o
+`QUAZAR_MODELO_REVISADO` (padrão o Haiku 5.5) só as três rotas em que a
+atendente lê e edita antes de enviar: `sugerir`, `ajustar` e `melhorar`. A
+pesquisa na internet da sugestão segue o modelo dela (no Haiku, a versão de
+antes), e o erro 404 de modelo nessas rotas aponta a variável certa. Na
+semana de 14 a 20/12 essas três custaram uns US$ 17 no Sonnet.
+
+**Como conferir depois de publicar:** `select zorvin_gasto_da_ia(7);` mostra
+`sugerir`, `ajustar` e `melhorar` no `claude-haiku-5-5`. Se a equipe reclamar
+das sugestões, `QUAZAR_MODELO_REVISADO=claude-sonnet-5-5` na Render volta
+como era, sem publicar.
+
+Prova: 62c (a variável troca o modelo da sugestão), 115n (as três no Haiku e o
+resumo no Sonnet, com o registro do gasto) e 121c (no Haiku, a pesquisa de
+antes, mesmo com o Sonnet no COPILOTO_MODELO).
 
 ## Aguardando, em aberto e finalizados (script 028, 19/10)
 
