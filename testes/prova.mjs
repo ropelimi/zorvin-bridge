@@ -31249,8 +31249,9 @@ create policy conversas_ver on conversas for select to authenticated using (pode
 //    também, mas só caso seja necessário, para não gastarmos muito." Com um
 //    Claude, um Vantoro e um "S3" de mentira:
 //    - o caso marca os andamentos do processo ligado ao LegalMail, com o
-//      número, e a ferramenta vai no pedido (e não vai sem marca nenhuma: o
-//      Vantoro de antes, QUAZAR_DOCUMENTOS=desligado, nenhum processo ligado);
+//      número, e a ferramenta vai no pedido (desde 22/12 vai também sem
+//      marca nenhuma, para o cache não se reescrever, e recusa qualquer
+//      número; com QUAZAR_DOCUMENTOS=desligado, não vai);
 //    - a IA pede, a ponte pergunta ao Vantoro, baixa o PDF e o devolve à IA
 //      no resultado, com o título e o dia; a sugestão é a resposta final;
 //    - o número sem marca não chega ao Vantoro; um documento por resposta,
@@ -31427,12 +31428,30 @@ console.log("\n153. O Quazar lê o documento do andamento pelo LegalMail, só qu
     await c.parar();
   }
 
-  // ---- 153b. quando não há o que oferecer, a ferramenta não vai ----
+  // ---- 153b. quando não há o que oferecer: sem marca, e a ferramenta vai assim mesmo (22/12) ----
+  // A FERRAMENTA VAI SEMPRE na instalação com o Vantoro, para o começo do
+  // pedido ser o mesmo em toda chamada e o cache não se reescrever. Sem
+  // andamento marcado, nenhum número passa: ela recusa sem perguntar ao Vantoro.
   {
-    const c = await sugerir({ caso: CASO_DE_ANTES });
-    ok("153b o Vantoro de antes (sem o número e sem a ligação): nem marca, nem ferramenta",
-       c.r.status === 200 && !/documento no LegalMail/.test(c.ped) && !ferramentasDe(c.claude.pedidos[0]).length, c.ped.slice(0, 600));
+    const c = await sugerir({ caso: CASO_DE_ANTES, usos: [501] });
+    const res = resultadosDe(c.claude.pedidos[1]);
+    ok("153b o Vantoro de antes (sem o número e sem a ligação): nem marca, e a ferramenta vai assim mesmo",
+       c.r.status === 200 && !/documento no LegalMail/.test(c.ped)
+       && JSON.stringify(ferramentasDe(c.claude.pedidos[0])) === '["ler_documento_do_andamento"]', c.ped.slice(0, 600));
+    ok("e sem andamento marcado ela recusa, sem perguntar ao Vantoro nem baixar nada",
+       !pedidosDeDocumento(c.van).length && !c.s3.pedidos.length && res.length === 1 && res[0].is_error === true
+       && /Este andamento não tem documento no LegalMail/.test(textoDoResultado(res[0])), JSON.stringify(res));
     await c.parar();
+  }
+  {
+    // O MESMO COMEÇO: a chamada com documento e a sem documento mandam as
+    // mesmas ferramentas e o mesmo sistema, byte a byte (é o que o cache lê).
+    const com = await sugerir();
+    const sem = await sugerir({ caso: CASO_DE_ANTES });
+    const comeco = (p) => JSON.stringify([p.model, p.tools, p.system]);
+    ok("com e sem documento, as ferramentas e o sistema são os mesmos, byte a byte",
+       comeco(com.claude.pedidos[0]) === comeco(sem.claude.pedidos[0]), comeco(sem.claude.pedidos[0]).slice(0, 300));
+    await com.parar(); await sem.parar();
   }
   {
     const c = await sugerir({ env: { QUAZAR_DOCUMENTOS: "desligado" } });
@@ -31443,8 +31462,8 @@ console.log("\n153. O Quazar lê o documento do andamento pelo LegalMail, só qu
   {
     const semLigacao = { ...CASO, processos: CASO.processos.map((p) => ({ ...p, legalmail: false })) };
     const c = await sugerir({ caso: semLigacao });
-    ok("nenhum processo ligado ao LegalMail: nem marca, nem ferramenta", c.r.status === 200 && !/documento no LegalMail/.test(c.ped)
-       && !ferramentasDe(c.claude.pedidos[0]).length, c.ped.slice(0, 600));
+    ok("nenhum processo ligado ao LegalMail: nem marca, e a ferramenta vai assim mesmo", c.r.status === 200 && !/documento no LegalMail/.test(c.ped)
+       && JSON.stringify(ferramentasDe(c.claude.pedidos[0])) === '["ler_documento_do_andamento"]', c.ped.slice(0, 600));
     await c.parar();
   }
 
@@ -31549,8 +31568,9 @@ console.log("\n153. O Quazar lê o documento do andamento pelo LegalMail, só qu
        c.t.registro.join("").slice(-400));
     const antes = c.claude.pedidos.length;
     const r2 = await post(c.t, "/copiloto/sugerir", { conversa_id: "c1" });
-    ok("e na pausa que vem depois, o caso não é lido e a ferramenta não vai", r2.status === 200 && c.documentos() === 1
-       && !ferramentasDe(c.claude.pedidos[antes]).length && /O caso NÃO foi lido/.test(pedidoDe(c.claude.pedidos[antes])),
+    ok("e na pausa que vem depois, o caso não é lido, e a ferramenta vai sem nada marcado", r2.status === 200 && c.documentos() === 1
+       && JSON.stringify(ferramentasDe(c.claude.pedidos[antes])) === '["ler_documento_do_andamento"]'
+       && !/documento no LegalMail/.test(pedidoDe(c.claude.pedidos[antes])) && /O caso NÃO foi lido/.test(pedidoDe(c.claude.pedidos[antes])),
        pedidoDe(c.claude.pedidos[antes]).slice(0, 400));
     await c.parar();
   }

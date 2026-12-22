@@ -7163,6 +7163,48 @@ Prova: as seções 101b (três partes, as lições fora da parte fixa), 115c e 1
 (o "Pedir uma mudança" e o "Melhorar o texto" com 1 hora, **invertidas**) e
 133b (a faxina no Haiku).
 
+#### A ferramenta do documento vai sempre (22/12)
+
+Aviso da Anthropic ao Rodrigo (*"Sua taxa de acerto do cache de prompt está
+baixa"*, 63%) e o pedido: *"Investigue o que podemos fazer para melhorar, para
+economizar tokens"*. Decidido com ele: aplicar esta mudança.
+
+**Medido em `zorvin_uso_da_ia`, de 08 a 22/12:** nas rotas do Sonnet, 185
+chamadas escreveram de novo no cache a parte fixa inteira (as regras, o
+manual e as rápidas, uns 30 mil tokens, sem ler nada), e em 63 delas a
+chamada anterior da mesma rota tinha sido a menos de 1 hora, com o cache de 1
+hora ainda vivo. Uns US$ 8 em duas semanas. **A causa provável:** a
+ferramenta `ler_documento_do_andamento` só ia quando o caso tinha andamento
+com documento, e as ferramentas vão ANTES do sistema no pedido. Com ela
+indo e vindo, cada rota tinha dois começos, e a troca de um para o outro
+reescrevia tudo.
+
+**O que mudou** (`ferramentaDoDocumento`): na instalação com o Vantoro, e sem
+`QUAZAR_DOCUMENTOS=desligado`, a ferramenta vai em **toda** chamada da
+sugestão, da noite, do dia e de quem espera (no grupo também). Sem andamento
+marcado em `<caso>`, ela recusa qualquer número com a frase de sempre ("Este
+andamento não tem documento no LegalMail"), sem perguntar ao Vantoro; a
+descrição já manda usar só os marcados. `temDocumento` guarda o que antes
+decidia se ela ia: o prazo de 90 segundos continua só para quem tem
+documento. Sem o Vantoro (a UNG), ela não vai, como antes: lá o começo já é
+sempre o mesmo.
+
+**O que ficou de fora, e por quê:** marcar a conversa (o pedido) para o
+cache. Medido no mesmo registro: as voltas da ferramenta e da pesquisa são
+raras (6 em 393 sugestões, 2 em 304 noites), e à noite cada conversa tem
+1,9 chamada em média, com a conversa crescendo entre uma e outra. A escrita
+custaria mais do que as leituras poupariam.
+
+**Como conferir depois de publicar:** `select zorvin_gasto_da_ia(7);`, e as
+reescritas inteiras (`cache_escrita_1h > 0` com `cache_lida = 0`) devem
+aparecer quase só depois de mais de 1 hora parado. Se a IA passar a chamar a
+ferramenta sem andamento marcado (o log diz "o documento do andamento não
+abriu"), o certo é voltar a mandá-la só quando há documento.
+
+Prova: seção 153b (invertida: a ferramenta vai sem marca e recusa sem
+perguntar ao Vantoro; com e sem documento, ferramentas e sistema iguais byte a
+byte) e 153f (na pausa do Vantoro, ela vai sem nada marcado).
+
 ## Aguardando, em aberto e finalizados (script 028, 19/10)
 
 Pedido do Rodrigo: o que o DataCrazy faz nas conversas, *"para facilitar a
