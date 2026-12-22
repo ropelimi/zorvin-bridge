@@ -11592,7 +11592,7 @@ async function sugerirResposta(jwt, conversaId) {
   const regras = pesquisa ? `${COPILOTO_REGRAS}\n\n${COPILOTO_REGRAS_DA_PESQUISA}` : COPILOTO_REGRAS;
   // O DOCUMENTO DO ANDAMENTO (26/11): a ferramenta só vai quando o caso tem
   // andamento com documento no LegalMail, e a IA só a usa se precisar.
-  const documento = grupo ? null : ferramentaDoDocumento(caso, 'copiloto');
+  const documento = ferramentaDoDocumento(grupo ? null : caso, 'copiloto');
   // AS FOTOS E OS PDFs DO CLIENTE (26/11), como à noite: abertos antes de
   // montar o pedido, e a linha de cada um na conversa diz qual "Arquivo N" é.
   const arquivos = await abrirArquivosDoCliente(mensagens);
@@ -11601,13 +11601,13 @@ async function sugerirResposta(jwt, conversaId) {
   const montar = () => pedidoDoCopiloto({ mensagens, marcos: lido.marcos, departamento: departamento.nome, grupo, exemplos, caso: grupo ? null : caso, ident });
   const opcoesDaSugestao = comAFerramentaDoDocumento(pesquisa ? { ...PEDIDO_DA_SUGESTAO, tools: [pesquisa] } : PEDIDO_DA_SUGESTAO, documento);
   let r = await pedirAoClaude(sistemaDaSugestao, pedidoComArquivos(montar(), arquivos.abertos), opcoesDaSugestao,
-    { rota: 'sugerir', prazoMs: pesquisa || documento || arquivos.abertos.length ? 90000 : 45000, ferramentas: documento && documento.executores });
+    { rota: 'sugerir', prazoMs: pesquisa || (documento && documento.temDocumento) || arquivos.abertos.length ? 90000 : 45000, ferramentas: documento && documento.executores });
   if (r.status === 400 && arquivos.abertos.length) {
     // A ANTHROPIC RECUSOU OS ARQUIVOS: a sugestão sai sem eles.
     console.warn('copiloto: a Anthropic recusou os arquivos (400) — sugiro sem eles.');
     esquecerArquivos(arquivos);
     r = await pedirAoClaude(sistemaDaSugestao, montar(), opcoesDaSugestao,
-      { rota: 'sugerir', prazoMs: pesquisa || documento ? 90000 : 45000, ferramentas: documento && documento.executores });
+      { rota: 'sugerir', prazoMs: pesquisa || (documento && documento.temDocumento) ? 90000 : 45000, ferramentas: documento && documento.executores });
   }
   if (!r.ok) {
     console.error(`copiloto: a Anthropic respondeu ${r.status}`,
@@ -13407,14 +13407,14 @@ async function escreverANoite(item) {
   const documento = ferramentaDoDocumento(caso, 'quazar à noite');
   const comFerramenta = comAFerramentaDoDocumento(opcoes, documento);
   let r = await pedirAoClaude(sistema, pedidoComArquivos(montar(), arquivos.abertos), comFerramenta,
-    { rota: 'noite', prazoMs: arquivos.abertos.length || documento ? 90000 : 45000, ferramentas: documento && documento.executores });
+    { rota: 'noite', prazoMs: arquivos.abertos.length || (documento && documento.temDocumento) ? 90000 : 45000, ferramentas: documento && documento.executores });
   if (r.status === 400 && arquivos.abertos.length) {
     // A ANTHROPIC RECUSOU OS ARQUIVOS (um arquivo que ela não lê): a resposta
     // sai sem eles, com a regra de não julgar pelo nome.
     console.warn('quazar à noite: a Anthropic recusou os arquivos (400) — respondo sem eles.');
     esquecerArquivos(arquivos);
     r = await pedirAoClaude(sistema, montar(), comFerramenta,
-      { rota: 'noite', prazoMs: documento ? 90000 : 45000, ferramentas: documento && documento.executores });
+      { rota: 'noite', prazoMs: documento && documento.temDocumento ? 90000 : 45000, ferramentas: documento && documento.executores });
   }
   const uso = (r.corpo && r.corpo.usage) || {};
   const contexto = contextoDoQueLeu(caso, ident, arquivos, documento);
@@ -14171,11 +14171,25 @@ const FRASES_DO_DOCUMENTO = {
 
 /** A ferramenta para um pedido, ou nulo quando não há o que oferecer (sem o
  *  caso, sem andamento com documento, desligada). Guarda o que foi aberto. */
+// A FERRAMENTA VAI SEMPRE (22/12), e não só quando o caso tem documento.
+// Pedido do Rodrigo, depois do aviso da Anthropic de cache baixo: "Investigue
+// o que podemos fazer para melhorar, para economizar tokens". As ferramentas
+// vão ANTES do sistema no pedido, e com ela indo e vindo cada rota tinha dois
+// começos diferentes: a chamada sem documento depois de uma com documento
+// escrevia de novo no cache as regras, o manual e as rápidas (uns 30 mil
+// tokens, a 2x o preço). Medido em `zorvin_uso_da_ia`, de 08 a 22/12: 63
+// reescritas inteiras nas rotas do Sonnet com a chamada anterior a menos de
+// 1 hora, uns US$ 8 em duas semanas. Agora ela vai em toda chamada da
+// instalação com o Vantoro, e sem andamento marcado ela só recusa (a mesma
+// frase do número sem marca); a descrição já manda usar só os marcados.
+// `temDocumento` é o que antes decidia se ela ia: o prazo maior continua só
+// para quem tem documento. Sem o Vantoro (a UNG) e com QUAZAR_DOCUMENTOS=
+// desligado, ela não vai, como antes: lá é sempre igual, e o cache não quebra.
 function ferramentaDoDocumento(caso, onde) {
-  if (!QUAZAR_DOCUMENTOS_LIGADO || !caso || !caso.lido || caso.clienteId == null) return null;
-  const ids = new Set(Array.isArray(caso.andamentosComDocumento) ? caso.andamentosComDocumento : []);
-  if (!ids.size) return null;
-  const doc = { ferramenta: FERRAMENTA_DO_DOCUMENTO, lidos: [], falhas: [], pedidos: 0 };
+  if (!QUAZAR_DOCUMENTOS_LIGADO || !VANTORO_URL || !VANTORO_TOKEN) return null;
+  const temCaso = Boolean(caso && caso.lido && caso.clienteId != null);
+  const ids = new Set(temCaso && Array.isArray(caso.andamentosComDocumento) ? caso.andamentosComDocumento : []);
+  const doc = { ferramenta: FERRAMENTA_DO_DOCUMENTO, lidos: [], falhas: [], pedidos: 0, temDocumento: ids.size > 0 };
   doc.executores = { [NOME_DA_FERRAMENTA_DO_DOCUMENTO]: async (entrada) => {
     const andamento = Number(entrada && entrada.andamento);
     if (!Number.isInteger(andamento) || !ids.has(andamento)) {
@@ -14701,12 +14715,12 @@ async function escreverDeDia(item) {
   const documento = ferramentaDoDocumento(caso, 'quazar de dia');
   const comFerramenta = comAFerramentaDoDocumento(opcoes, documento);
   let r = await pedirAoClaude(sistema, pedidoComArquivos(montar(), arquivos.abertos), comFerramenta,
-    { rota: 'dia', prazoMs: arquivos.abertos.length || documento ? 90000 : 45000, ferramentas: documento && documento.executores });
+    { rota: 'dia', prazoMs: arquivos.abertos.length || (documento && documento.temDocumento) ? 90000 : 45000, ferramentas: documento && documento.executores });
   if (r.status === 400 && arquivos.abertos.length) {
     console.warn('quazar de dia: a Anthropic recusou os arquivos (400) — respondo sem eles.');
     esquecerArquivos(arquivos);
     r = await pedirAoClaude(sistema, montar(), comFerramenta,
-      { rota: 'dia', prazoMs: documento ? 90000 : 45000, ferramentas: documento && documento.executores });
+      { rota: 'dia', prazoMs: documento && documento.temDocumento ? 90000 : 45000, ferramentas: documento && documento.executores });
   }
   const uso = (r.corpo && r.corpo.usage) || {};
   const contexto = contextoDoQueLeu(caso, ident, arquivos, documento);
@@ -16497,13 +16511,13 @@ async function escreverParaQuemEspera(item) {
   const comFerramenta = comAFerramentaDoDocumento(opcoes, documento);
   let pedidoUsado = pedidoComArquivos(montar(), arquivos.abertos);
   let r = await pedirAoClaude(sistema, pedidoUsado, comFerramenta,
-    { rota: 'responde', prazoMs: arquivos.abertos.length || documento ? 90000 : 45000, ferramentas: documento && documento.executores });
+    { rota: 'responde', prazoMs: arquivos.abertos.length || (documento && documento.temDocumento) ? 90000 : 45000, ferramentas: documento && documento.executores });
   if (r.status === 400 && arquivos.abertos.length) {
     console.warn('quazar responde quem espera: a Anthropic recusou os arquivos (400) — respondo sem eles.');
     esquecerArquivos(arquivos);
     pedidoUsado = montar();
     r = await pedirAoClaude(sistema, pedidoUsado, comFerramenta,
-      { rota: 'responde', prazoMs: documento ? 90000 : 45000, ferramentas: documento && documento.executores });
+      { rota: 'responde', prazoMs: documento && documento.temDocumento ? 90000 : 45000, ferramentas: documento && documento.executores });
   }
   const uso = (r.corpo && r.corpo.usage) || {};
   const contexto = contextoDoQueLeu(caso, ident, arquivos, documento);
