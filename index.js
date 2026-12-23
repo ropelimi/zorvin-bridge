@@ -14648,6 +14648,147 @@ async function identificarQuemMandouOCpf() {
   }
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+//  O CLIENTE QUE DIZ "ESTE É O MEU NÚMERO NOVO" (23/12)
+// ════════════════════════════════════════════════════════════════════════════
+//  Pedido do Rodrigo: a conversa ligada à ficha do Vantoro cujo telefone não
+//  está no cadastro. Quando o cliente diz, com todas as letras, que este é o
+//  número novo dele ("troquei de número", "esse é meu novo número"), o Quazar
+//  acrescenta o número à ficha, como MAIS UM telefone (o WhatsApp principal
+//  não muda), e deixa uma nota interna.
+//
+//  SÓ QUANDO O CLIENTE DISSE: um parente pode usar o telefone, e o vínculo
+//  sozinho não prova que o número é do cliente. A frase negada ("não troquei")
+//  e a mensagem com OUTRO telefone escrito ("meu número novo é 71 9…") ficam
+//  de fora: no segundo caso o número novo é o escrito, e não este.
+const NUMERO_NOVO_INTERVALO_MS = Number(process.env.NUMERO_NOVO_INTERVALO_MS) || 60 * 1000;
+const NUMERO_NOVO_PRIMEIRA_MS = Number(process.env.NUMERO_NOVO_PRIMEIRA_MS) || 90 * 1000;
+const NUMERO_NOVO_RECENTE_MIN = Number(process.env.NUMERO_NOVO_RECENTE_MIN) || 30;
+const NUMERO_NOVO_NA_SUBIDA_H = 48;
+const NUMERO_NOVO_POR_VOLTA = 5;
+const NUMERO_NOVO_ESPERAS_MS = [60 * 1000, 5 * 60 * 1000, 30 * 60 * 1000];
+const numeroNovoFeito = new Set();             // id da mensagem
+const numeroNovoTropecos = new Map();          // id da mensagem → { vezes, depois }
+let numeroNovoAgora = false;
+let numeroNovoAlgumaVez = false;
+
+const FRASES_DO_NUMERO_NOVO = [
+  /\b(?:esse|este|aqui|agora)\s+(?:e|eh|é)?\s*(?:o\s+)?(?:meu\s+)?(?:novo|outro)\s+(?:numero|whats(?:app)?|zap|contato|telefone|celular|n[ºo°]?)\b/,
+  /\b(?:esse|este)\s+(?:e|eh)\s+(?:o\s+)?meu\s+(?:numero|whats(?:app)?|zap|contato|telefone|celular)\s+(?:novo|atual)\b/,
+  /\b(?:meu\s+)?(?:numero|whats(?:app)?|zap|telefone|celular|contato)\s+novo\b/,
+  /\b(?:meu\s+)?novo\s+(?:numero|whats(?:app)?|zap|telefone|celular|contato)\b/,
+  /\b(?:troquei|mudei)\s+(?:o\s+|de\s+|meu\s+|o\s+meu\s+)*(?:numero|celular|telefone|chip|whats(?:app)?|zap|aparelho)\b/,
+];
+const NEGACAO_DO_NUMERO_NOVO = /\b(?:nao|nem|nunca|jamais)\s+(?:\w+\s+){0,3}?(?:troquei|mudei|e\s+(?:o\s+)?meu|eh\s+(?:o\s+)?meu|e\s+meu|tenho|e\s+novo)\b/;
+
+/** O cliente disse que este é o número novo dele? (sem outro telefone escrito) */
+function disseQueEONumeroNovo(texto, numeroDoContato) {
+  const t = semAcentoMinusculo(String(texto || '')).replace(/\s+/g, ' ');
+  if (!t || !FRASES_DO_NUMERO_NOVO.some((r) => r.test(t))) return false;
+  if (NEGACAO_DO_NUMERO_NOVO.test(t)) return false;
+  const deste = new Set(variantesDoNumero(numeroDoContato).map((v) => chaveDoNumero(v)));
+  const escritos = String(texto || '').match(/(?:\+?\d[\d\s().-]{8,}\d)/g) || [];
+  for (const e of escritos) {
+    const d = e.replace(/\D/g, '');
+    if (d.length < 10 || d.length > 13) continue;
+    if (!deste.has(chaveDoNumero(d))) return false;
+  }
+  return true;
+}
+
+/** As mensagens de cliente que dizem "número novo", das mais novas para as mais velhas. */
+async function mensagensDeNumeroNovo(desdeIso) {
+  const achadas = [];
+  for (let de = 0; de < 5000; de += 1000) {
+    const { data, error } = await supabase.from('mensagens').select('id, conversa_id, texto, transcricao, criado_em')
+      .eq('origem', 'contato').gte('criado_em', desdeIso)
+      .order('criado_em', { ascending: false }).order('id', { ascending: false }).range(de, de + 999);
+    if (error) throw new Error(error.code || error.message);
+    for (const m of data || []) {
+      const t = semAcentoMinusculo(textoDoCliente(m));
+      if (FRASES_DO_NUMERO_NOVO.some((r) => r.test(t.replace(/\s+/g, ' ')))) achadas.push(m);
+    }
+    if ((data || []).length < 1000) break;
+  }
+  return achadas;
+}
+
+/** Acrescenta à ficha o número de quem disse que é o novo. `{ estado }`. */
+async function acrescentarONumeroNovoUmaVez(contato, conversaId) {
+  const id = contato.vantoro_cliente_id;
+  try {
+    const r1 = await chamarVantoro(`/clientes/${encodeURIComponent(id)}`);
+    const inteiro = r1 && r1.status === 200 && r1.corpo && r1.corpo.cliente;
+    if (!inteiro) return { estado: 'depois' };
+    const doTelefone = new Set(variantesDoNumero(contato.numero).map((v) => chaveDoNumero(v)));
+    if (telefonesDaFicha(inteiro).some((t) => doTelefone.has(chaveDoNumero(t)))) return { estado: 'ja_tinha' };
+    const legivel = telefoneLegivel(contato.numero);
+    const r2 = await chamarVantoro(`/clientes/${encodeURIComponent(id)}/telefones`,
+      { method: 'POST', body: JSON.stringify({ numero: legivel }) });
+    if (!(r2 && r2.status >= 200 && r2.status < 300)) {
+      console.error(`numero-novo: o Vantoro recusou acrescentar o número ao cadastro (${r2 ? r2.status : 'sem resposta'}).`);
+      return { estado: 'depois' };
+    }
+    const nome = String(inteiro.nome || contato.vantoro_nome || '').trim();
+    const texto = `O ${NOME_DO_ASSISTENTE} acrescentou este número (${legivel}) ao cadastro de ${nome || 'um cliente'} no Vantoro, `
+      + 'como mais um telefone, porque o cliente disse que é o número novo dele. O WhatsApp principal do cadastro não mudou.';
+    const { error } = await supabase.from('notas').insert({ conversa_id: conversaId, texto: cortarTexto(texto, 2000), autor: NOME_DO_ASSISTENTE });
+    if (error) console.error('numero-novo: não consegui escrever a nota', error.code || error.message);
+    return { estado: 'acrescentou' };
+  } catch (e) {
+    return { estado: 'depois' };
+  }
+}
+
+async function acrescentarONumeroNovo() {
+  if (numeroNovoAgora || !VANTORO_URL || !VANTORO_TOKEN || vantoroEmPausa()) return;
+  if (String(process.env.QUAZAR_NUMERO_NOVO || '').toLowerCase() === 'desligado') return;
+  numeroNovoAgora = true;
+  try {
+    const horas = numeroNovoAlgumaVez ? NUMERO_NOVO_RECENTE_MIN / 60 : NUMERO_NOVO_NA_SUBIDA_H;
+    const candidatas = await mensagensDeNumeroNovo(new Date(Date.now() - horas * 60 * 60 * 1000).toISOString());
+    numeroNovoAlgumaVez = true;
+    const porConversa = new Map();
+    for (const m of candidatas) {
+      if (numeroNovoFeito.has(m.id) || porConversa.has(m.conversa_id)) continue;
+      const tropeco = numeroNovoTropecos.get(m.id);
+      if (tropeco && tropeco.depois > Date.now()) continue;
+      porConversa.set(m.conversa_id, m);
+    }
+    let feitas = 0;
+    let acrescentados = 0;
+    for (const [conversaId, m] of porConversa) {
+      if (feitas >= NUMERO_NOVO_POR_VOLTA) break;
+      const { data: conversas, error } = await supabase.from('conversas')
+        .select('id, contato_id, contato:contato_id(id, numero, vantoro_cliente_id, vantoro_nome)').eq('id', conversaId).limit(1);
+      if (error) throw new Error(error.code || error.message);
+      const contato = ((conversas || [])[0] || {}).contato;
+      if (!contato || !contato.vantoro_cliente_id || String(contato.numero || '').startsWith('grupo:')
+        || !disseQueEONumeroNovo(textoDoCliente(m), contato.numero)) {
+        numeroNovoFeito.add(m.id);
+        continue;
+      }
+      feitas += 1;
+      const r = await acrescentarONumeroNovoUmaVez(contato, conversaId);
+      if (r.estado === 'depois') {
+        const vezes = ((numeroNovoTropecos.get(m.id) || {}).vezes || 0) + 1;
+        if (vezes > NUMERO_NOVO_ESPERAS_MS.length) numeroNovoFeito.add(m.id);
+        else numeroNovoTropecos.set(m.id, { vezes, depois: Date.now() + NUMERO_NOVO_ESPERAS_MS[vezes - 1] });
+        continue;
+      }
+      numeroNovoTropecos.delete(m.id);
+      numeroNovoFeito.add(m.id);
+      if (r.estado === 'acrescentou') acrescentados += 1;
+    }
+    // SÓ NÚMEROS NO LOG: nem o telefone, nem o nome.
+    if (acrescentados) console.log(`numero-novo: ${acrescentados} número(s) acrescentado(s) ao cadastro do Vantoro, porque o cliente disse que é o número novo.`);
+  } catch (e) {
+    console.error('numero-novo: não consegui conferir as mensagens de número novo —', (e && e.message) || e);
+  } finally {
+    numeroNovoAgora = false;
+  }
+}
+
 /** A regra das três: a sugestão não usa (lá quem responde é a atendente). */
 function regraDaIdentificacao() {
   return [
@@ -16766,6 +16907,8 @@ if (QUAZAR_RESPONDE_DESLIGADO && process.env.ANTHROPIC_API_KEY) {
 setTimeout(() => { quazarRespondeQuemEspera().catch(() => {}); }, QUAZAR_RESPONDE_PRIMEIRA_MS).unref();
 setTimeout(() => { identificarQuemMandouOCpf().catch(() => {}); }, IDENTIFICAR_PRIMEIRA_MS).unref();
 setInterval(() => { identificarQuemMandouOCpf().catch(() => {}); }, IDENTIFICAR_INTERVALO_MS).unref();
+setTimeout(() => { acrescentarONumeroNovo().catch(() => {}); }, NUMERO_NOVO_PRIMEIRA_MS).unref();
+setInterval(() => { acrescentarONumeroNovo().catch(() => {}); }, NUMERO_NOVO_INTERVALO_MS).unref();
 setInterval(() => { quazarRespondeQuemEspera().catch(() => {}); }, QUAZAR_RESPONDE_INTERVALO_MS).unref();
 
 // ============================================================

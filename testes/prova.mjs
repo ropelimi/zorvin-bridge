@@ -156,6 +156,10 @@ async function subirTudo(env = {}, { tabelas = {}, vantoro = null, quebrar, semC
            // mensagens de cliente e pergunta ao Vantoro. A seção 154 encurta.
            IDENTIFICAR_PRIMEIRA_MS: "3600000",
            IDENTIFICAR_INTERVALO_MS: "3600000",
+           // O NÚMERO NOVO (23/12): a rodada lê as mensagens de cliente e
+           // pergunta ao Vantoro. A seção 181 encurta.
+           NUMERO_NOVO_PRIMEIRA_MS: "3600000",
+           NUMERO_NOVO_INTERVALO_MS: "3600000",
            ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -31869,6 +31873,109 @@ console.log("\n154. O cliente que mandou o nome e o CPF é vinculado sozinho —
   }
 }
 
+
+// ============================================================
+// 181. O CLIENTE QUE DIZ "ESTE É O MEU NÚMERO NOVO" (23/12)
+// A conversa ligada à ficha, com um telefone que não está nela: o cliente
+// disse que é o número novo, e o Quazar acrescenta à ficha, como mais um
+// telefone, com uma nota. Sem a frase, com a frase negada, com outro número
+// escrito, sem ficha ligada, no grupo e desligado: nada.
+// ============================================================
+console.log("\n181. O cliente que diz que este é o número novo — a ponte");
+{
+  async function subirVantoro(cena = {}) {
+    const pedidos = [];
+    const srv = http.createServer(async (req, res) => {
+      let corpo = "";
+      for await (const p of req) corpo += p;
+      pedidos.push({ metodo: req.method, url: req.url, corpo });
+      const json = (st, c) => { res.writeHead(st, { "Content-Type": "application/json" }); res.end(JSON.stringify(c)); };
+      if (/\/clientes\/\d+\/telefones$/.test(req.url) && req.method === "POST") return json(cena.recusa ? 500 : 200, { ok: !cena.recusa });
+      if (/\/clientes\/\d+$/.test(req.url) && req.method === "GET") {
+        const telefones = [{ numero: "(71) 3333-4444", digitos: "7133334444" }].concat(cena.jaTem ? [{ numero: "(71) 98888-7777", digitos: "71988887777" }] : []);
+        return json(200, { ok: true, cliente: { id: 77, nome: "JOSE DA PROVA SANTOS", telefones } });
+      }
+      json(404, { ok: false });
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${srv.address().port}`, pedidos, parar: () => new Promise((r) => srv.close(r)) };
+  }
+  const AGORA = Date.now();
+  const haMin = (m) => new Date(AGORA - m * 60000).toISOString();
+  const msg = (id, conversa, origem, texto, quando) => ({ id, conversa_id: conversa, origem, tipo: "texto", texto, criado_em: quando });
+  const esperaAte = async (f, ms = 8000) => { const fim = Date.now() + ms; while (!f() && Date.now() < fim) await espera(60); return f(); };
+  const posts = (van) => van.pedidos.filter((x) => x.metodo === "POST");
+  const ligado = (id, numero = "5571988887777") => ({ id, numero, nome: "Zé", vantoro_cliente_id: 77, vantoro_nome: "JOSE DA PROVA SANTOS" });
+  async function rodada(van, contatos, mensagens, extra = {}) {
+    const conversas = contatos.map((c, i) => ({ id: `c${i + 1}`, advogado_id: TELEFONE.id, contato_id: c.id, situacao: "aberto" }));
+    return subirTudo({ VANTORO_API_URL: van.url, VANTORO_API_TOKEN: "tok-vantoro",
+      NUMERO_NOVO_PRIMEIRA_MS: "200", NUMERO_NOVO_INTERVALO_MS: "300", ...extra },
+      { tabelas: { contatos, conversas, mensagens, notas: [], fila_envio: [] } });
+  }
+
+  // ---- 181a. o cliente disse: acrescenta o número e deixa a nota ----
+  {
+    const van = await subirVantoro();
+    const t = await rodada(van, [ligado("k1")], [msg("m1", "c1", "contato", "Oi, troquei de número, esse é meu novo número", haMin(5))]);
+    await esperaAte(() => (t.sb.dados.notas || []).length);
+    const corpo = JSON.parse((posts(van)[0] || {}).corpo || "{}");
+    ok("181a o número da conversa vai para a ficha", corpo.numero === "(71) 98888-7777" && /\/clientes\/77\/telefones$/.test((posts(van)[0] || {}).url || ""), JSON.stringify(posts(van)));
+    const nota = (t.sb.dados.notas || [])[0] || {};
+    ok("com a nota do Quazar, dizendo que é mais um telefone", nota.autor === "Quazar" && /acrescentou este número/.test(nota.texto || "")
+       && /mais um telefone/.test(nota.texto || "") && nota.conversa_id === "c1", JSON.stringify(nota));
+    await espera(1200);
+    ok("e não manda de novo nas voltas seguintes", posts(van).length === 1, String(posts(van).length));
+    const log = t.registro.join("");
+    ok("o log diz quantos, sem o telefone nem o nome", /numero-novo: 1 número/.test(log) && !/98888|JOSE DA PROVA/.test(log), "");
+    await t.parar(); await van.parar();
+  }
+  // ---- 181b. o que não vale ----
+  {
+    const van = await subirVantoro();
+    const t = await rodada(van, [
+      ligado("k1"), ligado("k2", "5571988886666"), ligado("k3", "5571988885555"),
+      { id: "k4", numero: "5571988884444", nome: "Ana" }, { ...ligado("k5"), numero: "grupo:123@g.us" }, ligado("k6", "5571988883333"),
+    ], [
+      msg("m1", "c1", "contato", "Não troquei de número não", haMin(5)),
+      msg("m2", "c2", "contato", "meu número novo é (71) 97777-2222", haMin(5)),
+      msg("m3", "c3", "contato", "qual o número do processo?", haMin(5)),
+      msg("m4", "c4", "contato", "esse é meu novo número", haMin(5)),
+      msg("m5", "c5", "contato", "troquei de número", haMin(5)),
+      msg("m6", "c6", "advogado", "esse é o número novo do escritório", haMin(5)),
+    ]);
+    await espera(1500);
+    ok("181b nada vai ao Vantoro: negada, outro número, sem a frase, sem ficha, grupo, da equipe", van.pedidos.length === 0, JSON.stringify(van.pedidos.map((x) => x.url)));
+    ok("e nenhuma nota", (t.sb.dados.notas || []).length === 0, JSON.stringify(t.sb.dados.notas));
+    await t.parar(); await van.parar();
+  }
+  // ---- 181c. o número já está na ficha (sem o nono dígito escrito diferente) ----
+  {
+    const van = await subirVantoro({ jaTem: true });
+    const t = await rodada(van, [ligado("k1", "557188887777")], [msg("m1", "c1", "contato", "mudei de celular", haMin(5))]);
+    await esperaAte(() => van.pedidos.length > 0);
+    await espera(800);
+    ok("181c com o número já na ficha (com ou sem o nono dígito), não manda nem anota", posts(van).length === 0 && (t.sb.dados.notas || []).length === 0,
+       JSON.stringify(van.pedidos.map((x) => x.metodo + " " + x.url)));
+    await t.parar(); await van.parar();
+  }
+  // ---- 181d. o Vantoro recusa: sem nota, e tenta mais tarde ----
+  {
+    const van = await subirVantoro({ recusa: true });
+    const t = await rodada(van, [ligado("k1")], [msg("m1", "c1", "contato", "esse é o meu whats novo", haMin(5))]);
+    await esperaAte(() => posts(van).length > 0);
+    await espera(1000);
+    ok("181d o Vantoro que recusa não deixa nota, e não insiste a cada volta", (t.sb.dados.notas || []).length === 0 && posts(van).length === 1, String(posts(van).length));
+    await t.parar(); await van.parar();
+  }
+  // ---- 181e. desligado ----
+  {
+    const van = await subirVantoro();
+    const t = await rodada(van, [ligado("k1")], [msg("m1", "c1", "contato", "troquei de número", haMin(5))], { QUAZAR_NUMERO_NOVO: "desligado" });
+    await espera(1200);
+    ok("181e QUAZAR_NUMERO_NOVO=desligado não faz nada", van.pedidos.length === 0, JSON.stringify(van.pedidos.map((x) => x.url)));
+    await t.parar(); await van.parar();
+  }
+}
 // ============================================================
 //  155. AS ETIQUETAS QUE VÊM DO VANTORO (075), num Postgres de verdade (27/11)
 //
