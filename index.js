@@ -10485,6 +10485,32 @@ function regraDosAssuntosDaEquipe(depois) {
   ].join('\n');
 }
 
+/** O ATENDIMENTO PRESENCIAL (23/12). Caso do Rodrigo: numa conversa da
+ *  noite (16/12), o Quazar disse ao cliente que ele podia vir ao escritório
+ *  de manhã e deu o endereço da sala; o cliente foi, e não havia ninguém na
+ *  unidade. O escritório só atende pessoalmente com horário marcado pela
+ *  equipe. Algumas lições da equipe dizem que "orientamos que ele venha
+ *  pessoalmente": isso é a equipe, que marca o horário na hora, e não o
+ *  Quazar. Esta regra vale acima das lições, do manual, das notas e dos
+ *  exemplos. `sozinho`: o Quazar manda sem ninguém ler (a noite, o dia, quem
+ *  espera, o subsídio); falso: a sugestão, que a atendente lê antes. Só no
+ *  ramo da advocacia (SECOES_DO_RAMO_ADVOCACIA). */
+function regraDoAtendimentoPresencial(sozinho) {
+  return [
+    'O ATENDIMENTO PRESENCIAL (vale acima das lições, do manual, das notas e dos exemplos)',
+    '- O escritório só atende pessoalmente com dia e horário marcados pela equipe. Ir sem horário marcado é encontrar a unidade fechada ou sem ninguém para atender.',
+    sozinho
+      ? '- Você NUNCA chama, convida, orienta nem autoriza o cliente a ir ao escritório, e nunca marca, confirma ou combina visita, dia ou horário. Não escreva "pode vir", "venha", "passe aqui", "procure a equipe no escritório" nem nada parecido, mesmo que o cliente diga que vai, que quer ir ou pergunte se pode ir, e mesmo que uma lição diga que orientamos o atendimento presencial.'
+      : '- A mensagem nunca chama o cliente a ir ao escritório sem dia e horário marcados. Não escreva "pode vir", "venha quando puder", "passe aqui" nem nada parecido.',
+    sozinho
+      ? '- Não dê o endereço do escritório, o número da sala nem o nome do prédio.'
+      : '- O endereço só vai junto de um dia e horário que a atendente já combinou com o cliente nesta conversa.',
+    sozinho
+      ? '- Se o cliente disser que vai ao escritório, que quer ir, ou perguntar se pode ir: peça com gentileza que ele NÃO vá sem horário marcado, porque o atendimento presencial é só com agendamento, e diga que a equipe vai falar com ele por aqui para marcar o dia e o horário.'
+      : '- Se o cliente quer vir ou diz que vai vir, a mensagem pede que ele não venha sem horário marcado e oferece marcar: pergunte o melhor dia e horário para ele.',
+  ].join('\n');
+}
+
 /** Os arquivos que o cliente manda (23/11, caso de uma cliente que mandou a
  *  conta de luz num PDF chamado "Boleto_…pdf", e o Quazar disse que aquilo
  *  parecia um boleto e pediu outra conta). O Quazar não abre o arquivo: vê
@@ -10613,6 +10639,8 @@ const COPILOTO_REGRAS = [
   '- Quando <caso> diz que não foi lido, você não sabe nada do processo: não invente andamento.',
   '',
   regraDosAssuntosDaEquipe('escreva que vai verificar e já retorna.'),
+  '',
+  regraDoAtendimentoPresencial(false),
   '',
   regraDoCaso(),
   '',
@@ -11422,7 +11450,7 @@ const TROCAS_DO_RAMO_GERAL = [
 // AS SEÇÕES QUE SAEM INTEIRAS, do título até a linha em branco: a de quem não
 // tem cadastro pede o CPF para procurar no Vantoro, e sem o Vantoro o Quazar
 // pediria o CPF de todo cliente novo à toa.
-const SECOES_DO_RAMO_ADVOCACIA = ['QUEM NÃO TEM CADASTRO', 'O CASO DO CLIENTE'];
+const SECOES_DO_RAMO_ADVOCACIA = ['QUEM NÃO TEM CADASTRO', 'O CASO DO CLIENTE', 'O ATENDIMENTO PRESENCIAL'];
 // AS LINHAS QUE SAEM, depois das trocas: o que ainda fala do caso do Vantoro
 // ou da advocacia não serve numa instalação geral.
 const LINHA_DO_RAMO_ADVOCACIA = /o que a tarefa pede|tarefa pendente|<identificacao>|\bprocesso|andamento|intima[çc]|\bjuiz|tribunal|subs[ií]dio|LegalMail|gov\.br|Serasa|audi[êe]ncia|advoga|advocacia|jur[íi]dic|honor[áa]ri|\bINSS\b|<\/?caso>|\bo caso do cliente\b|O CASO DO CLIENTE/i;
@@ -13161,6 +13189,8 @@ const QUAZAR_NOITE_REGRAS = [
   '',
   regraDosAssuntosDaEquipe('diga que ele precisa aguardar o retorno de um atendente, que vai verificar quando a equipe voltar.'),
   '',
+  regraDoAtendimentoPresencial(true),
+  '',
   regraDoCaso(),
   '',
   regraDosArquivosAbertos('Agradeça e confirme que recebeu; a equipe confere quando voltar (se você já disse quando ela volta, não repita).'),
@@ -13286,6 +13316,30 @@ function pedidoDaNoite({ mensagens, marcos = [], departamento, exemplos = [], vo
   return linhas.join('\n');
 }
 
+/** A mensagem chama o cliente ao escritório, ou dá o endereço dele? A
+ *  segunda guarda do ATENDIMENTO PRESENCIAL (23/12). Pegar a mais é o erro
+ *  barato: o Quazar fica calado, e a equipe responde. */
+const LUGAR_DO_ESCRITORIO = String.raw`(escrit[óo]rio|unidade|pessoalmente|presencialmente|aqui com a gente|até aqui|aqui na sala)`;
+const CHAMA_AO_ESCRITORIO = [
+  new RegExp(String.raw`\b(pode|poder[áa]|podem|pode\s+sim)\s+(vir|passar|ir|comparecer)\b[^.!?\n]{0,50}\b(${LUGAR_DO_ESCRITORIO.slice(1, -1)}|manh[ãa]|tarde|amanh[ãa]|hoje|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado)\b`, 'i'),
+  /\b(o senhor|a senhora|o\(a\) senhor\(a\)|voc[êe])\s+(pode|poder[áa])\s+vir\b/i,
+  new RegExp(String.raw`\b(venha|vem|passe|compare[çc]a|v[áa])\s+(ao|no|na|at[ée] o|at[ée] a)?\s*${LUGAR_DO_ESCRITORIO}`, 'i'),
+  /\b(procur(e|ar)|falar com|fale com)\s+(a\s+)?(equipe|recep[çc][ãa]o|atendimento|portaria)[^.!?\n]{0,40}\b(escrit[óo]rio|unidade|sala|pr[ée]dio)\b/i,
+  /\bcheg(ar|ou|ando)\b[^.!?\n]{0,30}\b(ao|no|na)\s+(escrit[óo]rio|unidade|sala|pr[ée]dio)\b/i,
+  /\b(esperamos|aguardamos|te espero|espero|te esperamos)\s+(o senhor|a senhora|voc[êe]|o\(a\) senhor\(a\))?\s*(aqui|no escrit[óo]rio|na unidade|pessoalmente)\b/i,
+  /\bsala\s+\d+/i,
+  /\bedif[íi]cio\s+[A-ZÀ-Ú]/,
+  /\b(rua|avenida|av\.|pra[çc]a|travessa|alameda)\s+[A-ZÀ-Ú][^\n]{0,60}?,\s*(n[ºo°.]?\s*)?\d{1,5}\b/,
+];
+// A FRASE QUE PEDE PARA NÃO IR sem horário ("não vá ao escritório sem
+// horário marcado") é o que a regra manda dizer, e não conta.
+const PEDE_PARA_NAO_IR = /\bn[ãa]o\b[^.!?\n]*\b(sem\s+(hor[áa]rio|agendamento|agendar|marcar)|antes\s+de\s+(marcar|agendar))/i;
+function chamaAoEscritorio(texto) {
+  const frases = String(texto || '').split(/(?<=[.!?\n])\s+/).filter((f) => !PEDE_PARA_NAO_IR.test(f));
+  const t = frases.join(' ');
+  return CHAMA_AO_ESCRITORIO.some((re) => re.test(t));
+}
+
 /** A resposta do JSON da IA. Estoura se o texto não for o JSON. */
 function respostaDaNoiteDoJson(corpo) {
   const texto = (Array.isArray(corpo && corpo.content) ? corpo.content : [])
@@ -13293,6 +13347,18 @@ function respostaDaNoiteDoJson(corpo) {
   const d = JSON.parse(texto);
   const str = (x) => (typeof x === 'string' ? x : '');
   const mensagem = cortarTexto(textoDaSugestao({ content: [{ type: 'text', text: str(d && d.mensagem) }] }), 4000);
+  // A SEGUNDA GUARDA DO ATENDIMENTO PRESENCIAL (23/12): a mensagem que o
+  // Quazar manda sozinho e chama o cliente ao escritório, ou dá o endereço,
+  // não sai, diga a IA o que disser. Só no ramo da advocacia (o ramo vem do
+  // guardado, que o pedido à IA acabou de ler).
+  const ramo = (ramoGuardado.valor || CONFIG_DE_FABRICA).ramo;
+  if (d && d.responder === true && mensagem && ramo !== 'geral' && chamaAoEscritorio(mensagem)) {
+    return {
+      responder: false, mensagem: '', presencial: true,
+      resumo: cortarTexto(semDadosPessoais(semAEtiqueta(str(d && d.resumo)).replace(/\s+/g, ' ')), 1000),
+      motivo: 'A mensagem chamava o cliente ao escritório ou dava o endereço, e não saiu: o atendimento presencial é só com horário marcado pela equipe.',
+    };
+  }
   return {
     responder: d && d.responder === true && Boolean(mensagem),
     mensagem,
@@ -13927,6 +13993,8 @@ const QUAZAR_DIA_REGRAS = [
   '- Cliente aflito, reclamação séria ou ameaça: acolha com calma e diga que a equipe já vai falar com ele. Suspeita de golpe (alguém cobrando em nome do escritório): peça que ele não pague nada nem mande dados.',
   '',
   regraDosAssuntosDaEquipe('diga que ele precisa aguardar o retorno de um atendente, que vai verificar.'),
+  '',
+  regraDoAtendimentoPresencial(true),
   '',
   regraDoCaso(),
   '',
@@ -16554,6 +16622,8 @@ const QUAZAR_RESPONDE_REGRAS = [
   '',
   regraDosAssuntosDaEquipe('diga que ele precisa aguardar o retorno de um atendente, que vai verificar.'),
   '',
+  regraDoAtendimentoPresencial(true),
+  '',
   regraDoCaso(),
   '',
   regraDosArquivosAbertos('Agradeça e confirme que recebeu; a equipe confere.'),
@@ -17001,6 +17071,8 @@ const QUAZAR_SUBSIDIO_REGRAS = [
   '- Não repete frases prontas de uma mensagem para outra: escreva para esta pessoa, com o que o caso e a conversa dela dizem.',
   '',
   regraDosAssuntosDaEquipe('diga que a equipe vai retornar sobre isso.'),
+  '',
+  regraDoAtendimentoPresencial(true),
   '',
   regraDoCaso(),
   '',
