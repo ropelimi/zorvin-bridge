@@ -188,6 +188,11 @@ Variáveis de ambiente (no Render):
   telefone (sem ela, de 3 a 8 minutos, sorteado); `QUAZAR_SUBSIDIO_INTERVALO_MS`
   e `QUAZAR_SUBSIDIO_PRIMEIRA_MS` são para a bancada. Ver "O follow-up do Quazar
   para o subsídio (script 091, 10/12)".
+- `QUAZAR_NUMERO_NOVO` — `desligado` faz o Quazar não acrescentar à ficha o
+  número de quem disse que é o novo. **Opcional: sem ela, acrescenta.**
+  `NUMERO_NOVO_INTERVALO_MS` (padrão 1 min), `NUMERO_NOVO_PRIMEIRA_MS` (90 s) e
+  `NUMERO_NOVO_RECENTE_MIN` (30) são para a bancada. Ver "O cliente que diz
+  "este é o meu número novo" (23/12)".
 - `LEGALMAIL_TOKEN` — a senha da porta `/legalmail/documentos`, que deixa o
   LegalMail ler os documentos que o cliente mandou. **Opcional: sem ela, a
   porta recusa tudo (503).** Quem a cria é o Rodrigo, longa e aleatória, e
@@ -6377,6 +6382,40 @@ cópias de controle passaram inteiras):
 cena seguinte tentava gravar nela, e a seção parou ali, sem dizer as
 conferências de depois. Hoje a cena confere a marca e, sem ela, reprova pelo
 nome e não segue.
+
+### O cliente que diz "este é o meu número novo" (23/12)
+
+Pergunta do Rodrigo: *"Como é feita essa ligação da conversa com o cadastro no
+Vantoro? Se não tiver o telefone salvo no cadastro, é bom de alguma forma o
+usuário ser avisado, ou o próprio Quazar ao identificar que o contato falou que
+é seu novo número, já atualizar no cadastro automaticamente."* E: *"Pode fazer
+as duas partes"*. O aviso é do painel (a Ficha no Vantoro); aqui mora a outra.
+
+`acrescentarONumeroNovo`, no `index.js`, de minuto em minuto (a primeira, 90 s
+depois de subir; na primeira volta, as mensagens das últimas 48 horas, depois
+as dos últimos 30 minutos):
+
+- **só a conversa ligada a uma ficha** (`vantoro_cliente_id`), sem grupo;
+- **só a mensagem do cliente** que diz, com todas as letras, que este é o número
+  novo dele (`disseQueEONumeroNovo`: "troquei de número", "mudei de celular",
+  "esse é meu novo número", "meu whats novo"…, sem acento e sem maiúscula);
+- **fora**: a frase negada ("não troquei", "esse não é meu número novo") e a
+  mensagem com OUTRO telefone escrito ("meu número novo é (71) 9…": o novo é o
+  escrito, e não este). Um parente pode usar o telefone, e o vínculo sozinho
+  não prova que o número é do cliente;
+- **a ficha inteira primeiro** (`GET /clientes/:id`); o número que já está nela
+  (com ou sem o nono dígito, com ou sem o 55) não é mandado de novo;
+- **o número entra como MAIS UM telefone** (`POST /clientes/:id/telefones`, com
+  `telefoneLegivel`): o WhatsApp principal do cadastro não muda;
+- **uma nota interna do Quazar** diz o que ele fez; ela não sobe para a ficha
+  (a nota do Quazar não sobe, 25/11);
+- **uma vez por mensagem**; o Vantoro que tropeça espera 1, 5 e 30 minutos;
+- **no log, só quantos**: nem o telefone, nem o nome. Nenhum SQL.
+
+Prova: seção 181 (o relato: o número na ficha e a nota, uma vez só; a negada, o
+outro número escrito, sem a frase, sem ficha, o grupo e a mensagem da equipe:
+nada; o número já na ficha; o Vantoro que recusa; e desligado). A sabotagem que
+tira a guarda da negação é pega por duas.
 
 ### O Quazar pede a senha (26/11)
 
