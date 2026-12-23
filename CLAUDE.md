@@ -5231,6 +5231,38 @@ pegas**: a reserva sem o período; dois cadastros aceitos; sem a regra da
 senha; o escritório fechado entrando; a noite contando o ensaio de dia; fora
 de Novos entrando; a semente religando o SAC; quem entrou mudando a chave.
 
+### O Quazar não chama o cliente ao escritório (23/12)
+
+Relato do Rodrigo: *"ANTONIO CARLOS QUEIROZ, o Quazar agendou para o cliente ir
+presencialmente. Ele não pode fazer isso, pois só atendemos clientes
+pessoalmente com horário agendado. […] O cliente compareceu presencialmente e
+não tinha ninguém na unidade."*
+
+**Medido no banco (só as mensagens do Quazar):** em 16/12, à noite (valendo),
+o Quazar respondeu que o cliente "pode vir pela manhã" e deu a sala e o prédio
+do escritório. O endereço não está no manual; a orientação veio das **lições
+da equipe** ("orientamos que ele venha pessoalmente conversar com o advogado",
+"orientamos o atendimento presencial no escritório"), das notas aprendidas e
+das rápidas "ENDEREÇO" e "CONFIRMAR AGENDAMENTO PRESENCIAL". Essas valem
+quando é a atendente que marca o horário; o Quazar sozinho não marca nada.
+
+| onde | o quê |
+|---|---|
+| a noite, o dia (ensaio e valendo), quem espera e o subsídio | **O ATENDIMENTO PRESENCIAL** (`regraDoAtendimentoPresencial(true)`), escrita como valendo acima das lições, do manual, das notas e dos exemplos: nunca chamar, convidar, orientar nem autorizar o cliente a ir; nunca marcar nem confirmar visita; nunca dar o endereço, a sala ou o prédio; se o cliente disser que vai, pedir que não vá sem horário marcado, e dizer que a equipe fala com ele por aqui para marcar |
+| o "Sugerir resposta" | a mesma seção para a atendente (`false`): não chamar sem dia e horário marcados; o endereço só com o horário combinado; querendo vir, perguntar o melhor dia e horário |
+| a segunda guarda (`chamaAoEscritorio`, em `respostaDaNoiteDoJson`) | a resposta que o Quazar escreveria sozinho e que chama ao escritório ("pode vir pela manhã", "venha ao escritório", "procure a equipe no escritório", "sala 152", "Edifício …", rua com número) **não sai**: vira calada, com o porquê no registro, e a conversa fica para a equipe. A frase que pede para NÃO ir sem horário ("não venha ao escritório sem horário marcado") passa |
+
+- **As lições não foram mexidas**, e é decisão: elas continuam valendo para a
+  atendente, e a regra nova diz que, quando o Quazar escreve sozinho, ela vem
+  antes delas.
+- **No ramo geral (a UNG), nada disso**: a seção sai
+  (`SECOES_DO_RAMO_ADVOCACIA`) e a guarda não age.
+- **Nenhum SQL.**
+
+Prova: seção 182 (a resposta que chama não vai para a fila, e o registro diz
+por quê; a que pede para não ir sai; o ramo geral; e a sugestão com a regra da
+atendente). A sabotagem que tira a guarda é pega por duas.
+
 ### Valor, resultado e pagamento só a equipe responde (19/11)
 
 Pedido do Rodrigo: *"não informamos valores de repasse, nada sobre causa
