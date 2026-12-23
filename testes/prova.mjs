@@ -35320,14 +35320,16 @@ console.log("\n179. O cliente já foi atendido por outro telefone");
 //  seção guarda:
 //    - a regra "O ATENDIMENTO PRESENCIAL" nas regras da noite (o Quazar
 //      sozinho) e da sugestão (a atendente lê antes);
-//    - a segunda guarda: a mensagem que chama ao escritório ou dá o endereço
-//      não sai, e o registro diz por quê;
+//    - a segunda guarda: a mensagem que chama ao escritório ou dá a visita
+//      como marcada não sai, e o registro diz por quê;
+//    - o endereço pode ir (o Rodrigo, no mesmo dia), com a pergunta do dia e
+//      do horário, e o que o cliente quer vira uma nota para a equipe;
 //    - a mensagem que pede para NÃO ir sem horário marcado sai;
 //    - no ramo geral (outra empresa), nada disso.
 // ============================================================
 console.log("\n182. O Quazar não chama o cliente ao escritório");
 {
-  async function subirClaude(mensagem) {
+  async function subirClaude(mensagem, visita = "") {
     const pedidos = [];
     const srv = http.createServer(async (req, res) => {
       let corpo = "";
@@ -35338,7 +35340,7 @@ console.log("\n182. O Quazar não chama o cliente ao escritório");
       const noite = /"responder"/.test(JSON.stringify((json && json.output_config) || {}));
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ id: "msg", type: "message", role: "assistant", model: json && json.model,
-        content: [{ type: "text", text: noite ? JSON.stringify({ responder: true, mensagem, resumo: "Quer ir ao escritório.", motivo: "" }) : mensagem }],
+        content: [{ type: "text", text: noite ? JSON.stringify({ responder: true, mensagem, resumo: "Quer ir ao escritório.", motivo: "", visita }) : mensagem }],
         stop_reason: "end_turn", usage: { input_tokens: 900, output_tokens: 60 } }));
     });
     await new Promise((r) => srv.listen(0, "127.0.0.1", r));
@@ -35359,6 +35361,7 @@ console.log("\n182. O Quazar não chama o cliente ao escritório");
     zorvin_respostas_automaticas: [],
     zorvin_quazar_noturno: [],
     fila_envio: [],
+    notas: [],
   });
   const ITEM = { conversa_id: "c1", advogado_id: TELEFONE.id, departamento_id: 1, departamento: "Sucesso do Cliente", modo: "valendo",
                  fuso: "America/Sao_Paulo", ate: ATE, fechou_em: haMin(240), cliente_ate: haMin(5), cliente_ate_id: "m3" };
@@ -35380,8 +35383,8 @@ console.log("\n182. O Quazar não chama o cliente ao escritório");
     await espera(600);
     const sis = sistemaDe(claude.pedidos[0]);
     ok("182a as regras da noite trazem O ATENDIMENTO PRESENCIAL, acima das lições",
-       /O ATENDIMENTO PRESENCIAL \(vale acima das lições/.test(sis) && /NUNCA chama, convida, orienta nem autoriza o cliente a ir ao escritório/.test(sis)
-       && /Não dê o endereço do escritório/.test(sis), sis.slice(0, 300));
+       /O ATENDIMENTO PRESENCIAL \(vale acima das lições/.test(sis) && /NUNCA marca, confirma nem combina a visita/.test(sis)
+       && /pode passar o endereço do escritório/.test(sis) && /Escreva em "visita"/.test(sis), sis.slice(0, 300));
     ok("a mensagem que chama o cliente ao escritório não vai para a fila", !(t.sb.dados.fila_envio || []).length
        && !t.uaz.recebidas.some((r) => r.caminho === "/send/text"), JSON.stringify(t.sb.dados.fila_envio));
     ok("e o registro diz por quê", linha(t).status === "calada" && /chamava o cliente ao escritório/.test(linha(t).motivo || ""), JSON.stringify(linha(t)));
@@ -35395,6 +35398,47 @@ console.log("\n182. O Quazar não chama o cliente ao escritório");
     await esperaAte(() => (t.sb.dados.fila_envio || []).length);
     ok("182b a mensagem que pede para não ir sem horário marcado sai", ((t.sb.dados.fila_envio || [])[0] || {}).texto === PEDE,
        JSON.stringify(t.sb.dados.fila_envio) + JSON.stringify(linha(t)));
+    await t.parar(); await claude.parar();
+  }
+
+  // ---- 182e. o endereço sai, com a pergunta do horário, e a equipe ganha a nota ----
+  {
+    const END = "Antonio, o escritório fica na sala 152 do Edifício Nova Brasília, na Praça Dr. João Mendes, 42, e o atendimento é só com horário marcado. Qual dia e horário ficam melhores para o senhor? Vou repassar para a equipe confirmar por aqui.";
+    const claude = await subirClaude(END, "amanhã de manhã, por volta das 9h");
+    const t = await subirTudo(rapido(claude), { tabelas: tabelas(), rpcs: { zorvin_quazar_noturno_pendentes: pendentes } });
+    await esperaAte(() => (t.sb.dados.fila_envio || []).length && (t.sb.dados.notas || []).length);
+    ok("182e a mensagem com o endereço e a pergunta do horário sai", ((t.sb.dados.fila_envio || [])[0] || {}).texto === END,
+       JSON.stringify(t.sb.dados.fila_envio) + JSON.stringify(linha(t)));
+    const notas = t.sb.dados.notas || [];
+    ok("e a equipe ganha uma nota do Quazar com o dia e o horário que o cliente pediu", notas.length === 1
+       && notas[0].conversa_id === "c1" && notas[0].autor === "Quazar" && /amanhã de manhã, por volta das 9h/.test(notas[0].texto)
+       && /confirme o dia e o horário/.test(notas[0].texto), JSON.stringify(notas));
+    await espera(1200);
+    ok("uma nota só", (t.sb.dados.notas || []).length === 1, String((t.sb.dados.notas || []).length));
+    await t.parar(); await claude.parar();
+  }
+
+  // ---- 182f. a visita dada como marcada não sai ----
+  {
+    const claude = await subirClaude("Pronto, Antonio, está agendado para amanhã às 9h. Até lá!", "amanhã às 9h");
+    const t = await subirTudo(rapido(claude), { tabelas: tabelas(), rpcs: { zorvin_quazar_noturno_pendentes: pendentes } });
+    await esperaAte(() => linha(t).status && linha(t).status !== "pensando");
+    await espera(600);
+    ok("182f a mensagem que dá a visita como marcada não sai", !(t.sb.dados.fila_envio || []).length
+       && linha(t).status === "calada", JSON.stringify(linha(t)));
+    ok("e a equipe é avisada assim mesmo", (t.sb.dados.notas || []).length === 1, JSON.stringify(t.sb.dados.notas));
+    await t.parar(); await claude.parar();
+  }
+
+  // ---- 182g. no ensaio, nenhuma nota ----
+  {
+    const claude = await subirClaude("Qual dia e horário ficam melhores para o senhor?", "amanhã");
+    const ensaio = { ...ITEM, modo: "ensaio" };
+    const t = await subirTudo(rapido(claude), { tabelas: tabelas(), rpcs: { zorvin_quazar_noturno_pendentes: (j, d) =>
+      ({ corpo: (d.zorvin_quazar_noturno || []).length ? [] : [ensaio] }) } });
+    await esperaAte(() => linha(t).status && linha(t).status !== "pensando");
+    await espera(600);
+    ok("182g no ensaio, nenhuma nota", !(t.sb.dados.notas || []).length && linha(t).status === "pronta", JSON.stringify(linha(t)));
     await t.parar(); await claude.parar();
   }
 
@@ -35417,7 +35461,7 @@ console.log("\n182. O Quazar não chama o cliente ao escritório");
     const sis = sistemaDe(claude.pedidos[0]);
     ok("182d a sugestão traz O ATENDIMENTO PRESENCIAL, com a regra da atendente (oferecer marcar)", r.status === 200
        && /O ATENDIMENTO PRESENCIAL/.test(sis) && /nunca chama o cliente a ir ao escritório sem dia e horário marcados/.test(sis)
-       && /pergunte o melhor dia e horário/.test(sis), `${r.status} ${sis.slice(0, 200)}`);
+       && /pergunta o melhor dia e horário/.test(sis) && /O endereço pode ir na mensagem/.test(sis), `${r.status} ${sis.slice(0, 200)}`);
     await t.parar(); await claude.parar();
   }
 }

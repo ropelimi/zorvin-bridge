@@ -10500,14 +10500,14 @@ function regraDoAtendimentoPresencial(sozinho) {
     'O ATENDIMENTO PRESENCIAL (vale acima das lições, do manual, das notas e dos exemplos)',
     '- O escritório só atende pessoalmente com dia e horário marcados pela equipe. Ir sem horário marcado é encontrar a unidade fechada ou sem ninguém para atender.',
     sozinho
-      ? '- Você NUNCA chama, convida, orienta nem autoriza o cliente a ir ao escritório, e nunca marca, confirma ou combina visita, dia ou horário. Não escreva "pode vir", "venha", "passe aqui", "procure a equipe no escritório" nem nada parecido, mesmo que o cliente diga que vai, que quer ir ou pergunte se pode ir, e mesmo que uma lição diga que orientamos o atendimento presencial.'
+      ? '- Você NUNCA marca, confirma nem combina a visita, e nunca chama o cliente para ir ao escritório num dia ou horário: quem marca é a equipe. Não escreva "pode vir amanhã", "venha quando puder", "passe aqui", "está agendado", "te esperamos" nem nada parecido, mesmo que uma lição diga que orientamos o atendimento presencial.'
       : '- A mensagem nunca chama o cliente a ir ao escritório sem dia e horário marcados. Não escreva "pode vir", "venha quando puder", "passe aqui" nem nada parecido.',
     sozinho
-      ? '- Não dê o endereço do escritório, o número da sala nem o nome do prédio.'
-      : '- O endereço só vai junto de um dia e horário que a atendente já combinou com o cliente nesta conversa.',
+      ? '- Você pode passar o endereço do escritório (está no manual ou nas mensagens rápidas), dizendo junto que o atendimento é só com horário marcado.'
+      : '- O endereço pode ir na mensagem, sempre dizendo que o atendimento presencial é só com horário marcado.',
     sozinho
-      ? '- Se o cliente disser que vai ao escritório, que quer ir, ou perguntar se pode ir: peça com gentileza que ele NÃO vá sem horário marcado, porque o atendimento presencial é só com agendamento, e diga que a equipe vai falar com ele por aqui para marcar o dia e o horário.'
-      : '- Se o cliente quer vir ou diz que vai vir, a mensagem pede que ele não venha sem horário marcado e oferece marcar: pergunte o melhor dia e horário para ele.',
+      ? '- Se o cliente quer ir ao escritório, diz que vai ou pergunta se pode ir: pergunte qual dia e horário ficam melhores para ele, diga que você vai repassar para a equipe confirmar por aqui, e peça que ele só vá depois dessa confirmação. Escreva em "visita" o que ele quer (o dia e o horário que ele disse, ou "quer ir, ainda sem dia e horário"); sem isso, deixe "visita" vazio.'
+      : '- Se o cliente quer ir ou diz que vai, a mensagem pergunta o melhor dia e horário para ele; a visita só está marcada quando a atendente confirmar o horário com ele.',
   ].join('\n');
 }
 
@@ -13229,9 +13229,9 @@ function formatoDaNoite() {
       type: 'object',
       properties: {
         responder: { type: 'boolean' }, mensagem: { type: 'string' },
-        resumo: { type: 'string' }, motivo: { type: 'string' },
+        resumo: { type: 'string' }, motivo: { type: 'string' }, visita: { type: 'string' },
       },
-      required: ['responder', 'mensagem', 'resumo', 'motivo'],
+      required: ['responder', 'mensagem', 'resumo', 'motivo', 'visita'],
       additionalProperties: false,
     },
   };
@@ -13327,9 +13327,10 @@ const CHAMA_AO_ESCRITORIO = [
   /\b(procur(e|ar)|falar com|fale com)\s+(a\s+)?(equipe|recep[çc][ãa]o|atendimento|portaria)[^.!?\n]{0,40}\b(escrit[óo]rio|unidade|sala|pr[ée]dio)\b/i,
   /\bcheg(ar|ou|ando)\b[^.!?\n]{0,30}\b(ao|no|na)\s+(escrit[óo]rio|unidade|sala|pr[ée]dio)\b/i,
   /\b(esperamos|aguardamos|te espero|espero|te esperamos)\s+(o senhor|a senhora|voc[êe]|o\(a\) senhor\(a\))?\s*(aqui|no escrit[óo]rio|na unidade|pessoalmente)\b/i,
-  /\bsala\s+\d+/i,
-  /\bedif[íi]cio\s+[A-ZÀ-Ú]/,
-  /\b(rua|avenida|av\.|pra[çc]a|travessa|alameda)\s+[A-ZÀ-Ú][^\n]{0,60}?,\s*(n[ºo°.]?\s*)?\d{1,5}\b/,
+  // A VISITA DADA COMO MARCADA (23/12): quem marca é a equipe. O endereço
+  // pode ir (o Rodrigo, no mesmo dia), e por isso não está aqui.
+  /\b(est[áa]|ficou|j[áa] est[áa])\s+(agendad|marcad|confirmad)[ao]\b/i,
+  /\b(agendei|marquei|confirmei|deixei\s+(agendad|marcad))/i,
 ];
 // A FRASE QUE PEDE PARA NÃO IR sem horário ("não vá ao escritório sem
 // horário marcado") é o que a regra manda dizer, e não conta.
@@ -13352,9 +13353,12 @@ function respostaDaNoiteDoJson(corpo) {
   // não sai, diga a IA o que disser. Só no ramo da advocacia (o ramo vem do
   // guardado, que o pedido à IA acabou de ler).
   const ramo = (ramoGuardado.valor || CONFIG_DE_FABRICA).ramo;
+  // O QUE O CLIENTE QUER NA VISITA (23/12): o Quazar não marca; repassa à
+  // equipe numa nota (avisarVisitaAEquipe). Sem dado pessoal, uma linha.
+  const visita = ramo === 'geral' ? '' : cortarTexto(semDadosPessoais(semAEtiqueta(str(d && d.visita)).replace(/\s+/g, ' ').trim()), 300);
   if (d && d.responder === true && mensagem && ramo !== 'geral' && chamaAoEscritorio(mensagem)) {
     return {
-      responder: false, mensagem: '', presencial: true,
+      responder: false, mensagem: '', presencial: true, visita,
       resumo: cortarTexto(semDadosPessoais(semAEtiqueta(str(d && d.resumo)).replace(/\s+/g, ' ')), 1000),
       motivo: 'A mensagem chamava o cliente ao escritório ou dava o endereço, e não saiu: o atendimento presencial é só com horário marcado pela equipe.',
     };
@@ -13364,7 +13368,26 @@ function respostaDaNoiteDoJson(corpo) {
     mensagem,
     resumo: cortarTexto(semDadosPessoais(semAEtiqueta(str(d && d.resumo)).replace(/\s+/g, ' ')), 1000),
     motivo: cortarTexto(semAEtiqueta(str(d && d.motivo)).replace(/\s+/g, ' '), 500),
+    visita,
   };
+}
+
+/** O cliente quer ir ao escritório (23/12). O Quazar não marca: deixa uma
+ *  nota interna para a equipe confirmar o dia e o horário com ele. Uma vez
+ *  por conversa e pedido (a memória é da ponte). No ensaio, nada: o cliente
+ *  não recebeu a resposta. Nunca segura a resposta. */
+const visitasAvisadas = new Set();
+async function avisarVisitaAEquipe(item, visita) {
+  if (!visita || !item || !item.conversa_id || item.modo === 'ensaio') return;
+  const chave = `${item.conversa_id}|${visita.toLowerCase()}`;
+  if (visitasAvisadas.has(chave)) return;
+  visitasAvisadas.add(chave);
+  const texto = `O cliente quer ir ao escritório. O que ele pediu: ${visita}. O ${NOME_DO_ASSISTENTE} não marcou nada: confirme o dia e o horário com ele por aqui antes de ele ir.`;
+  try {
+    const { error } = await supabase.from('notas').insert({ conversa_id: item.conversa_id, texto: cortarTexto(texto, 2000), autor: NOME_DO_ASSISTENTE });
+    if (error) { visitasAvisadas.delete(chave); console.error('quazar: a nota da visita não foi gravada', error.code || error.message); }
+    else console.log('quazar: o cliente quer ir ao escritório; a equipe foi avisada numa nota');
+  } catch (e) { visitasAvisadas.delete(chave); console.error('quazar: a nota da visita não foi gravada', (e && e.name) || 'erro'); }
 }
 
 // ============================================================
@@ -13512,6 +13535,7 @@ async function escreverANoite(item) {
     console.error('quazar à noite: a resposta da IA não veio no formato combinado', (e && e.name) || 'erro');
     return { desfecho: 'tentar', uso };
   }
+  avisarVisitaAEquipe(item, resposta.visita);
   if (!resposta.responder) {
     return { desfecho: 'calada', motivo: resposta.motivo || 'A mensagem não pedia resposta.', resumo: resposta.resumo, contexto, uso };
   }
@@ -14961,6 +14985,7 @@ async function escreverDeDia(item) {
     console.error('quazar de dia: a resposta da IA não veio no formato combinado', (e && e.name) || 'erro');
     return { desfecho: 'tentar', uso };
   }
+  avisarVisitaAEquipe(item, resposta.visita);
   if (!resposta.responder) {
     return { desfecho: 'calada', motivo: resposta.motivo || 'A mensagem não pedia resposta.', resumo: resposta.resumo, contexto, uso };
   }
@@ -16659,9 +16684,9 @@ function formatoDaResposta() {
       type: 'object',
       properties: {
         responder: { type: 'boolean' }, mensagem: { type: 'string' }, resolveu: { type: 'boolean' },
-        resumo: { type: 'string' }, motivo: { type: 'string' },
+        resumo: { type: 'string' }, motivo: { type: 'string' }, visita: { type: 'string' },
       },
-      required: ['responder', 'mensagem', 'resolveu', 'resumo', 'motivo'],
+      required: ['responder', 'mensagem', 'resolveu', 'resumo', 'motivo', 'visita'],
       additionalProperties: false,
     },
   };
@@ -16764,6 +16789,7 @@ async function escreverParaQuemEspera(item) {
   // A COMPARAÇÃO DOS MODELOS (089, 09/12): o mesmo pedido ao Haiku, por
   // fora, sem esperar. A resposta dele só é guardada, e nunca sai.
   compararOsModelos({ conversaId: item.conversa_id, rota: 'responde', sistema, pedido: pedidoUsado, opcoes, resposta, uso });
+  avisarVisitaAEquipe(item, resposta.visita);
   if (!resposta.responder) return { desfecho: 'calada', motivo: resposta.motivo || 'A mensagem não pedia resposta.', contexto, uso };
   // A IDENTIFICAÇÃO QUE DEIXOU ALGO PARA A EQUIPE (ou que pediu dado ao
   // cliente) não resolve: a segunda guarda, que não depende de a IA obedecer.
