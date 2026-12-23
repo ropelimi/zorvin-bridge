@@ -23024,7 +23024,7 @@ console.log("\n111. O Quazar à noite — a rodada da ponte");
     const corpo = claude.pedidos[0] || {};
     ok("o formato da resposta é o combinado, com o teto e o esforço da sugestão",
        corpo.output_config && corpo.output_config.format && corpo.output_config.format.type === "json_schema"
-         && JSON.stringify(corpo.output_config.format.schema.required) === JSON.stringify(["responder", "mensagem", "resumo", "motivo"])
+         && JSON.stringify(corpo.output_config.format.schema.required) === JSON.stringify(["responder", "mensagem", "resumo", "motivo", "visita"])
          && corpo.output_config.effort === "medium" && corpo.max_tokens === 8000, JSON.stringify(corpo.output_config));
     const log = t.registro.join("");
     ok("o log diz o que fez, só com números", /quazar à noite: resposta de ensaio escrita em \d+ ms; 900 tokens/.test(log)
