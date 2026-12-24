@@ -5248,7 +5248,7 @@ quando é a atendente que marca o horário; o Quazar sozinho não marca nada.
 
 | onde | o quê |
 |---|---|
-| a noite, o dia (ensaio e valendo), quem espera e o subsídio | **O ATENDIMENTO PRESENCIAL** (`regraDoAtendimentoPresencial(true)`), escrita como valendo acima das lições, do manual, das notas e dos exemplos: nunca chamar, convidar, orientar nem autorizar o cliente a ir; nunca marcar nem confirmar visita; nunca dar o endereço, a sala ou o prédio; se o cliente disser que vai, pedir que não vá sem horário marcado, e dizer que a equipe fala com ele por aqui para marcar |
+| a noite, o dia (ensaio e valendo), quem espera e o subsídio | **O ATENDIMENTO PRESENCIAL** (`regraDoAtendimentoPresencial(true)`), escrita como valendo acima das lições, do manual, das notas e dos exemplos: nunca chamar, convidar, orientar nem autorizar o cliente a ir; nunca marcar nem confirmar visita; o endereço pode ir (desde o mesmo dia, ver logo abaixo); se o cliente disser que vai, perguntar o dia e o horário que ele prefere e repassar à equipe |
 | o "Sugerir resposta" | a mesma seção para a atendente (`false`): não chamar sem dia e horário marcados; o endereço só com o horário combinado; querendo vir, perguntar o melhor dia e horário |
 | a segunda guarda (`chamaAoEscritorio`, em `respostaDaNoiteDoJson`) | a resposta que o Quazar escreveria sozinho e que chama ao escritório ("pode vir pela manhã", "venha ao escritório", "procure a equipe no escritório", "sala 152", "Edifício …", rua com número) **não sai**: vira calada, com o porquê no registro, e a conversa fica para a equipe. A frase que pede para NÃO ir sem horário ("não venha ao escritório sem horário marcado") passa |
 
@@ -5262,6 +5262,25 @@ quando é a atendente que marca o horário; o Quazar sozinho não marca nada.
 Prova: seção 182 (a resposta que chama não vai para a fila, e o registro diz
 por quê; a que pede para não ir sai; o ramo geral; e a sugestão com a regra da
 atendente). A sabotagem que tira a guarda é pega por duas.
+
+**O endereço pode ir, e o Quazar coleta o horário para a equipe (23/12, no
+mesmo dia).** Pedido do Rodrigo: *"O endereço pode ser passado pelo Quazar sim,
+mas ele tem que confirmar o horário com o cliente e repassar para a equipe.
+Então o Quazar não marca nada, mas coleta as informações para repassar para
+equipe."*
+
+| | agora |
+|---|---|
+| o endereço | pode ir, sempre com "o atendimento é só com horário marcado" (sozinho e na sugestão) |
+| o cliente que quer ir | o Quazar pergunta qual dia e horário ficam melhores, diz que vai repassar à equipe para confirmar por aqui, e pede que ele só vá depois da confirmação |
+| o que ele coleta | o campo `visita` da resposta (a noite, o dia e quem espera): o dia e o horário que o cliente disse, ou "quer ir, ainda sem dia e horário" |
+| a equipe | `avisarVisitaAEquipe` deixa uma nota interna do Quazar: *"O cliente quer ir ao escritório. O que ele pediu: … O Quazar não marcou nada: confirme o dia e o horário com ele por aqui antes de ele ir."* Uma vez por conversa e pedido; no ensaio, nada; sem dado pessoal; a falha não segura a resposta |
+| a segunda guarda | deixou de olhar o endereço (sala, prédio, rua) e passou a pegar a visita dada como marcada ("está agendado", "marquei", "confirmei"), além do convite de antes. A resposta segurada pela guarda avisa a equipe assim mesmo |
+
+O subsídio continua sem o campo (lá o assunto é outro). Prova: seção 182, cenas
+182e (o endereço com a pergunta sai, e a nota com o horário, uma só), 182f (a
+visita dada como marcada não sai, e a equipe é avisada) e 182g (no ensaio,
+nenhuma nota).
 
 ### Valor, resultado e pagamento só a equipe responde (19/11)
 
