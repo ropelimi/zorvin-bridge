@@ -1851,7 +1851,13 @@ ponte e o painel na Render, a primeira conta, a Uazapi), as variáveis de cada
 serviço, o que a sessão do Claude confere pelo conector do cliente, e o que
 ainda vai pelo conector por falta de tela (o telefone e o token dele, o nome da
 empresa, a chave da faxina). **Ao mudar uma variável de ambiente ou um passo da
-instalação, mude o guia junto.** Duas variáveis que faltavam nas listas e o
+instalação, mude o guia junto.** **Desde 29/12 o guia diz: a Render
+de cada cliente é sempre no plano gratuito, numa conta só dele (a ponte e o
+painel), com a ponte mantida acordada pelo cron-job.org a cada 10 minutos**
+(o passo 2b). Pedido do Rodrigo: *"a Render tem que ser sempre o plano
+gratuito, e usamos aquele esquema de manter o servidor sempre acordado"*. A
+conta é por cliente porque uma ponte acordada gasta umas 744 das 750 horas do
+mês. A ponte do escritório é outro caso: ver "A ponte dorme à noite". Duas variáveis que faltavam nas listas e o
 guia diz: `VITE_BRIDGE_URL` no painel (sem ela, nada do painel fala com a
 ponte) e `PAINEL_ORIGEM` na ponte (opcional).
 

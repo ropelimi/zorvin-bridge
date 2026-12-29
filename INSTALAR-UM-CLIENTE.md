@@ -54,11 +54,13 @@ Uma lista do que o cliente precisa ter, cada coisa numa conta DELE:
 | (opcional) uma chave do Groq | console.groq.com | transcrever os áudios |
 | (opcional) uma chave da ElevenLabs | elevenlabs.io | a voz do Quazar |
 
-**Sobre a conta da Render:** a franquia gratuita é de 750 horas por mês para a
-conta inteira. A ponte dorme depois de 15 minutos sem uso, e acorda com a
-mensagem seguinte. Para não dormir, o plano Starter da ponte custa US$ 7 por
-mês (ver "A ponte dorme à noite" no CLAUDE.md). O painel é um site estático e
-não conta horas.
+**A Render é sempre no plano gratuito (Free), e numa conta só deste cliente.**
+O plano gratuito dá 750 horas de máquina por mês para a conta inteira, somadas
+entre os serviços. A ponte, mantida acordada o mês inteiro (passo 2b), gasta
+umas 744. Por isso a conta da Render deste cliente tem só a ponte e o painel
+dele: o painel é um site estático e não conta horas. Duas pontes na mesma conta
+esgotam as horas por volta do dia 20, e a Render suspende todos os serviços da
+conta até o mês seguinte. O plano pago não é usado.
 
 ## Passo 1 — o projeto da Supabase
 
@@ -81,7 +83,7 @@ Não rode nenhum SQL. O banco fica vazio até a ponte subir.
 | Branch | `main` |
 | Build Command | `npm install` |
 | Start Command | `npm start` |
-| Instance Type | Free (ou Starter, para não dormir) |
+| Instance Type | **Free** (sempre) |
 
 **Environment**, uma variável por linha:
 
@@ -105,6 +107,30 @@ passo 5.
 
 **Depois de a primeira subida dar certo**, `INSTALAR_DO_ZERO` pode sair (num
 banco que já tem o Zorvin ela não faz nada, e o log diz isso).
+
+## Passo 2b — manter a ponte sempre acordada (cron-job.org)
+
+No plano gratuito, a ponte **dorme** depois de 15 minutos sem receber nada.
+Dormindo, a fila de envio para (uma mensagem agendada sai atrasada) e a
+primeira mensagem que chega espera ela acordar. Para não dormir, um serviço
+gratuito a chama a cada 10 minutos:
+
+1. Crie uma conta em **cron-job.org**, com o e-mail do cliente.
+2. **Create cronjob**:
+
+| campo | valor |
+|---|---|
+| Title | `Zorvin <cliente> — manter acordada` |
+| URL | o endereço da ponte, com a barra no fim (`https://<nome>.onrender.com/`) |
+| Execution schedule | a cada 10 minutos |
+| Notify on failure | ligado (avisa por e-mail se a ponte cair) |
+
+**Conferir:** na lista de tarefas do cron-job.org, o **History** mostra cada
+chamada com `200 OK`.
+
+**Não ponha a ponte de outro cliente nesta conta da Render**: com duas pontes
+acordadas, as 750 horas do mês acabam por volta do dia 20 (ver "Antes de
+começar").
 
 ## Passo 3 — o painel na Render
 
