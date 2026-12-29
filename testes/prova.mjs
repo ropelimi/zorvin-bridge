@@ -33929,7 +33929,7 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
     // o teto do dia, e o aquecimento: 19 já foram hoje, e o 1º dia deixa 20
     const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     const jaForam = Array.from({ length: 19 }, (_, i) => ({ aluno_id: `antigo-${i}`, situacao: "enviada", tentativas: 1,
-      enfileirada_em: new Date(Date.now() - 2 * 3600000).toISOString(), atualizado_em: new Date().toISOString() }));
+      enfileirada_em: new Date(Date.now() - 1000).toISOString() /* "hoje" em Brasília a qualquer hora: há 2 horas, à 01h, era ontem */, atualizado_em: new Date().toISOString() }));
     const ung = await subirUng(ALUNOS);
     const t = await subirTudo(ENV(ung), { tabelas: { zorvin_captacao: jaForam, zorvin_captacao_ritmo: [{ id: true, ligada: true, aquecer_desde: hoje }] } });
     try {
