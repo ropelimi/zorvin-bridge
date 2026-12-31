@@ -9207,6 +9207,23 @@ faz), com a lista conferida antes e depois. O que a autorização não muda:
 - **consulta pequena, uma pergunta de cada vez**: a pesada atrasa o webhook
   (ver a limpeza da caixa de 26/10, às 16h25).
 
+## O CRM do Zorvin (30/12)
+
+Para o cliente sem sistema de CRM (a Ropelimi é a primeira). **Desligado por
+padrão**: `CRM_PROPRIO=ligado` na ponte, depois de rodar `sql/crm/` no banco
+DELE. Fica fora de `sql/automaticos` porque aqueles rodam em todos os clientes.
+
+- **A agenda do celular vem da Uazapi** (`POST /contacts/list`, com
+  `contactScope: address_book`; a versão antiga cai no `GET /contacts`), e o
+  nome salvo também chega em cada mensagem, em `chat.wa_contactName`.
+- **`POST /crm/agenda`** (só quem administra) confere com `aplicar: false` e
+  grava com `true`. Quem decide é `zorvin_crm_trazer`, no banco, nos dois casos.
+- **Uma vez por dia** a ponte relê a agenda, só depois da primeira vez trazida
+  por alguém.
+- Nenhum nome ou número vai para o log.
+
+Prova: seção 183 da `testes/prova.mjs`.
+
 ## As provas rodavam duas vezes, e a franquia da conta acabou
 
 **MEDIDO em 28/09**, com a página de cobrança do GitHub aberta: **2.000 de
