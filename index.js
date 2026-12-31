@@ -5194,8 +5194,8 @@ function tirarEcoDoQueEstaSaindo(itemId) {
 // ------------------------------------------------------------
 //  A ASSINATURA E AS MENÇÕES (10/12)
 //
-//  Pedido do Rodrigo: nos GRUPOS (de qualquer telefone) e em TODAS as
-//  conversas do departamento Acordos, a mensagem que a equipe manda pelo
+//  Pedido do Rodrigo para o escritório: nos GRUPOS (de qualquer telefone) e em
+//  TODAS as conversas do departamento Acordos, a mensagem que a equipe manda pelo
 //  Zorvin sai com o nome de quem escreveu na primeira linha:
 //
 //      *Rodrigo Sousa:*      (em negrito no WhatsApp)
@@ -5209,8 +5209,18 @@ function tirarEcoDoQueEstaSaindo(itemId) {
 //  assinatura, corrigir a apagaria). O áudio e a figurinha não têm legenda.
 //  O anexo sem legenda ganha o nome sozinho, sem os dois pontos.
 //
-//  O DEPARTAMENTO QUE ASSINA mora no banco (`departamentos.assinar_mensagens`,
-//  script 093), e não num nome escrito aqui: nasce ligado só no Acordos.
+//  ONDE ASSINA SE ESCOLHE NO PAINEL (30/12, script 100). O grupo assinava
+//  sempre, em qualquer cliente, e isso é do escritório: na Ropelimi a
+//  assinatura apareceu num grupo sem ninguém ter pedido. São quatro escolhas
+//  ('nenhuma', 'grupos', 'conversas' e 'todas'), a do Zorvin inteiro
+//  (`zorvin_palavras.assinatura`, que nasce 'nenhuma') e a do departamento
+//  quando ele é diferente (`departamentos.assinatura`; nula = igual à do Zorvin
+//  inteiro). O escritório herdou o que tinha: 'grupos', e o Acordos 'todas'.
+//
+//  VALE A ESCOLHA DA HORA DE SAIR, e não a de quando se escreveu: a mensagem
+//  que espera na fila, a agendada e a correção seguem o que estiver marcado
+//  naquele momento. O eco é conferido com e sem a assinatura, então trocar a
+//  escolha no meio de um envio não faz a mensagem parecer outra.
 //
 //  A CONVERSA NO ZORVIN NÃO GANHA A ASSINATURA: o histórico guarda o texto
 //  como foi escrito (a bolha já diz quem mandou), e a menção como "@Nome".
@@ -5223,32 +5233,55 @@ function tirarEcoDoQueEstaSaindo(itemId) {
 //  WhatsApp pinta a menção com o nome e avisa a pessoa. Os nomes mais longos
 //  primeiro, para "@Ana" não comer o começo de "@Ana Paula".
 // ------------------------------------------------------------
-const ASSINAM_SEMPRE = ['texto', 'imagem', 'video', 'documento', 'edicao'];
-let departamentosQueAssinam = { ids: null, lidoEm: 0 };
+const PODEM_ASSINAR = ['texto', 'imagem', 'video', 'documento', 'edicao'];
+// DEZ SEGUNDOS, e não os cinco minutos de antes: quem desliga a assinatura na
+// tela manda a próxima mensagem logo em seguida. São duas leituras minúsculas,
+// só quando há o que enviar. A tela diz os dez segundos (`AssinaturaDasMensagens.jsx`).
+const ASSINATURA_RELER_MS = 10 * 1000;
+let reguaDaAssinatura = null;
 
-async function idsQueAssinam() {
-  if (departamentosQueAssinam.ids && Date.now() - departamentosQueAssinam.lidoEm < 5 * 60 * 1000) {
-    return departamentosQueAssinam.ids;
+async function lerReguaDaAssinatura() {
+  if (reguaDaAssinatura && Date.now() - reguaDaAssinatura.lidoEm < ASSINATURA_RELER_MS) return reguaDaAssinatura;
+  const [geral, deps] = await Promise.all([
+    supabase.from('zorvin_palavras').select('assinatura').limit(1),
+    supabase.from('departamentos').select('id, assinatura').not('assinatura', 'is', null),
+  ]);
+  const erro = geral.error || deps.error;
+  if (!erro) {
+    reguaDaAssinatura = {
+      lidoEm: Date.now(),
+      geral: ((geral.data || [])[0] || {}).assinatura || 'nenhuma',
+      dep: new Map((deps.data || []).map((d) => [String(d.id), d.assinatura])),
+    };
+    return reguaDaAssinatura;
   }
-  const { data, error } = await supabase.from('departamentos').select('id').eq('assinar_mensagens', true);
-  if (error) {
-    // SEM O 093 (ou o banco tossindo): nenhum departamento assina, e os
-    // grupos continuam assinando. Fica com o que já sabia, se sabia.
-    if (!departamentosQueAssinam.ids) console.warn(`Assinatura: não consegui ler os departamentos que assinam (${error.message}).`);
-    return departamentosQueAssinam.ids || new Set();
+  if (semAColuna(erro) || semATabela(erro)) {
+    // SEM O 100, NADA MUDA: a régua do 093 (todo grupo, e o departamento com
+    // `assinar_mensagens`). Um script que não rodou não pode tirar a assinatura
+    // do escritório.
+    const antiga = await supabase.from('departamentos').select('id').eq('assinar_mensagens', true);
+    if (!antiga.error || semAColuna(antiga.error)) {
+      reguaDaAssinatura = { lidoEm: Date.now(), geral: 'grupos',
+        dep: new Map((antiga.data || []).map((d) => [String(d.id), 'todas'])) };
+      return reguaDaAssinatura;
+    }
   }
-  departamentosQueAssinam = { ids: new Set((data || []).map((d) => d.id)), lidoEm: Date.now() };
-  return departamentosQueAssinam.ids;
+  // O BANCO TOSSIU: fica com o que já sabia. Sem saber nada ainda, quem chama
+  // espera e tenta de novo — chutar "assina" ou "não assina" erraria num dos
+  // clientes, e a mensagem que saiu não volta.
+  if (reguaDaAssinatura) return reguaDaAssinatura;
+  throw new Error(`não consegui ler onde a assinatura vale: ${erro.message}`);
 }
 
 async function deveAssinar(item, conv) {
   if (!item || !item.enviado_por_id || !String(item.enviado_por || '').trim()) return false;
   if (item.pelo_quazar || item.aviso_vantoro_id || item.captacao_aluno_id) return false;
-  if (!ASSINAM_SEMPRE.includes(item.tipo || 'texto')) return false;
-  if (ehGrupoPeloNumero(conv && conv.contato && conv.contato.numero)) return true;
+  if (!PODEM_ASSINAR.includes(item.tipo || 'texto')) return false;
+  const regua = await lerReguaDaAssinatura();
   const dep = conv && conv.advogado && conv.advogado.departamento_id;
-  if (dep == null) return false;
-  return (await idsQueAssinam()).has(dep);
+  const escolha = (dep != null && regua.dep.get(String(dep))) || regua.geral;
+  if (escolha === 'todas') return true;
+  return escolha === (ehGrupoPeloNumero(conv && conv.contato && conv.contato.numero) ? 'grupos' : 'conversas');
 }
 
 function ehGrupoPeloNumero(numero) {
@@ -5746,7 +5779,16 @@ async function processarFilaDeEnvio() {
       const numeroDestino = numeroLimpo(conv.contato.numero);
 
       // A ASSINATURA E AS MENÇÕES (10/12). Ver `textoQueSai`.
-      const assinar = await deveAssinar(item, conv);
+      let assinar;
+      try {
+        assinar = await deveAssinar(item, conv);
+      } catch (erroDaRegua) {
+        // Nada saiu ainda: a mesma régua da leitura da conversa, acima.
+        if (!(await tentarDeNovoMaisTarde(item, erroDaRegua.message))) {
+          await marcarErroNaFila(item.id, erroDaRegua.message, item.aviso_vantoro_id);
+        }
+        continue;
+      }
       const sai = textoQueSai(item, assinar);
 
       try {
