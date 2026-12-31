@@ -36079,6 +36079,7 @@ console.log("\n185. O status do WhatsApp");
     { ...base, messageid: "VELHO", sender_pn: "5571900000002@s.whatsapp.net", senderName: "Loja", messageType: "ImageMessage", type: "media", mediaType: "image", messageTimestamp: ha(25) },
     { ...base, messageid: "FECHADO", sender_pn: "5571900000003@s.whatsapp.net", messageType: "error", messageTimestamp: ha(4) },
     { ...base, messageid: "MEU1", fromMe: true, sender: "5567900000001@s.whatsapp.net", messageType: "ExtendedTextMessage", type: "text", text: "Aberto até as 12h", messageTimestamp: Math.floor(ha(5) / 1000) },
+    { ...base, messageid: "APAGADO", fromMe: true, status: "Deleted", messageType: "ExtendedTextMessage", type: "text", text: "JÁ SAIU DO AR", messageTimestamp: ha(1) },
   ];
   const uaz = http.createServer(async (req, res) => {
     let corpo = ""; for await (const p of req) corpo += p;
@@ -36113,6 +36114,7 @@ console.log("\n185. O status do WhatsApp");
       ok("185b a lista vem por contato, o mais recente primeiro", r.status === 200 && A.length === 3 && A[0].chave === "5571900000001" && A[1].chave === "5571900000002", JSON.stringify(r.corpo));
       ok("…com o nome do Zorvin, e o do WhatsApp para quem não é contato", A[0] && A[0].nome === "Maria do Zorvin" && A[0].contato_id === "k1" && A[1].nome === "Loja" && !A[1].contato_id, JSON.stringify(A));
       ok("…os de cada um em ordem, com o tipo e a cor", A[0] && A[0].status.map((s) => s.id).join() === "S2,S1" && A[0].status[0].tipo === "imagem" && /^#[0-9a-f]{6}$/.test(A[0].status[1].cor || ""), JSON.stringify(A[0]));
+      ok("…o apagado, que a Uazapi devolve como Deleted, não aparece", !JSON.stringify(r.corpo).includes("JÁ SAIU DO AR"));
       ok("…o de mais de 24 horas não aparece", !JSON.stringify(r.corpo).includes("VELHO"));
       ok("…o que o WhatsApp não abriu é dito como fechado", A[2] && A[2].status[0].tipo === "fechado", JSON.stringify(A[2]));
       ok("…o meu vem à parte, com a hora em segundos lida certo", r.corpo.meus.length === 1 && Math.abs(new Date(r.corpo.meus[0].em).getTime() - ha(5)) < 2000, JSON.stringify(r.corpo.meus));
@@ -36156,6 +36158,8 @@ console.log("\n185. O status do WhatsApp");
       ok("185l não apaga o status de um contato", r.status === 404 && !idas("/message/delete").length, JSON.stringify(r));
       r = await chamar(t, "POST", "/status/l1/apagar", { id: "MEU1" });
       ok("…e apaga o meu", r.status === 200 && idas("/message/delete").length === 1 && idas("/message/delete")[0].corpo.id === "MEU1", JSON.stringify(r));
+      r = await chamar(t, "GET", "/status/l1?de_novo=1");
+      ok("…e ele some da lista na hora, mesmo com a Uazapi ainda o devolvendo", r.status === 200 && r.corpo.meus.length === 0, JSON.stringify(r.corpo && r.corpo.meus));
 
       // ---- o aviso de status não vira conversa ----
       const w = await fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },

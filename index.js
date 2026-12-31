@@ -9639,6 +9639,7 @@ const statusLembrados = new Map();    // linha -> { ate, promessa }
 const nomesDoStatus = new Map();      // número -> { ate, contato }
 const arquivosDoStatus = new Map();   // linha:id -> { ate, url, mime }
 const postandoStatus = new Set();     // linha com uma postagem no ar
+const statusApagados = new Map();     // linha:id -> quando foi apagado por aqui
 
 const esquecerStatusDe = (linhaId) => statusLembrados.delete(String(linhaId));
 function guardarNoMapa(mapa, chave, valor, teto = 5000) {
@@ -9724,6 +9725,10 @@ function lerStatus(m, agora = Date.now()) {
   if (m.isGroup === true || /@g\.us$/i.test(String(m.chatid || ''))) return null;
   const qual = String(m.messageType || '').toLowerCase();
   if (/reaction|protocol|revoke/.test(qual)) return null;
+  // O APAGADO CONTINUA NA LISTA DA UAZAPI, só com `status: "Deleted"` (31/12,
+  // visto na Ropelimi: sumiu do celular e ficou no Zorvin). O cancelado e o que
+  // falhou também não estão no ar.
+  if (/delet|revok|cancel|fail/i.test(String(m.status || ''))) return null;
   const c = m.content && typeof m.content === 'object' ? m.content : {};
   const mt = `${String(m.mediaType || '').toLowerCase()} ${qual}`;
   const texto = String(m.text || c.text || c.caption || (typeof m.content === 'string' ? m.content : '') || '').trim();
@@ -9765,7 +9770,7 @@ async function lerStatusDaLinha(linha) {
   const meus = [], porAutor = new Map(), vistos = new Set();
   for (const m of cruas) {
     const s = lerStatus(m);
-    if (!s || vistos.has(s.id)) continue;
+    if (!s || vistos.has(s.id) || statusApagados.has(`${linha.id}:${s.id}`)) continue;
     vistos.add(s.id);
     if (m.fromMe === true) { meus.push(s); continue; }
     const pn = String(m.sender_pn || (/@s\.whatsapp\.net$/i.test(String(m.sender || '')) ? m.sender : '') || '');
@@ -9935,6 +9940,9 @@ app.post('/status/:linha/apagar', rotaVantoro(async (req, usuario) => {
   const r = await pedirStatusAUazapi(linha, '/message/delete', { id });
   esquecerStatusDe(linha.id);
   if (r.falha) return r.falha;
+  // E LEMBRADO AQUI, para a tela que pergunta logo em seguida: a marca da
+  // Uazapi pode demorar. Um status dura 24 horas, e a memória pode ser curta.
+  guardarNoMapa(statusApagados, `${linha.id}:${id}`, Date.now());
   console.log(`Status: ${linha.nome}, apagado por ${usuario.id}.`);
   return { status: 200, corpo: { ok: true } };
 }));

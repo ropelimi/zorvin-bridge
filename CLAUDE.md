@@ -394,11 +394,15 @@ script. O que se posta sobe na própria chamada (até 10 MB) e segue à Uazapi.
 - **O webhook recusa guardar status** (`ehEventoDeStatus`): se um dia alguém
   assinar `status_posts`, o aviso não enche a caixa de entrada nem vira conversa.
 
-**Lido na documentação da Uazapi (3.1.8), e ainda não visto no servidor de
-verdade:** se `/message/find` traz os status sem o webhook assinar
-`status_posts` (uma página diz que sim, outra que a instância os descarta); o
-formato da cor (`backgroundArgb`); se o apagar vale para todos; e se a resposta
-citando o status (`replyid`) sai com a citação. Prova: seção 185.
+- **O apagado continua vindo na lista da Uazapi**, só com `status: "Deleted"`
+  (31/12: sumiu do celular e ficou no Zorvin). `lerStatus` o tira, e a ponte
+  lembra o que foi apagado por ela, para a pergunta feita logo em seguida.
+
+**Visto na Ropelimi em 31/12:** a lista vem sem o webhook assinar
+`status_posts`, postar um texto para um escolhido chega, e apagar tira do
+celular de quem recebeu. **Ainda não visto em número de verdade:** o formato da
+cor (`backgroundArgb`), postar foto e vídeo, e se a resposta citando o status
+(`replyid`) sai com a citação. Prova: seção 185.
 
 ## Conectar o telefone pelo Zorvin — o QR Code da Uazapi (11/12)
 
