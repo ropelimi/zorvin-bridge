@@ -223,8 +223,14 @@ eu responder, não vale para conversa aberta"*, que é o que o webhook já fazia
 - **O 404 tenta a outra forma do nono dígito**; qualquer outra recusa para. A
   falha não mexe na marca do Zorvin.
 - **O Quazar não marca**: o texto e o anexo dele saem sem `readchat`.
-- **"Marcar como não lida" é só do Zorvin**: `read: false` existe, mas não
-  desfaz o tique azul.
+- **"Marcar como não lida" vai também** (`lida: false` → `read: false`). O
+  contato não vê, e o tique azul já visto não volta.
+- **E do celular para cá, só o "não lida"** (`marcadaNoCelular`): precisa do
+  evento **Conversas** (`chats`) ligado no webhook da instância. Medido em
+  30/12: marcar no aparelho manda `wa_unreadCount: 1` em segundos. A régua é
+  estreita de propósito (exatamente um, sem mensagem recente, sem marca nossa
+  há 15 s), e o zero não faz nada: abrir no celular também zera. Esse evento
+  não vai para `eventos_recebidos`.
 
 ## A assinatura nos grupos e no Acordos, e o "@" nos grupos (script 093, 10/12)
 

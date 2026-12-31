@@ -35589,6 +35589,59 @@ console.log("\n183. Marcar como lida também no WhatsApp");
     await t.parar();
   }
 
+  // ---- 183h. marcar como NÃO lida ----
+  {
+    const t = await subirTudo(LIGADA, { tabelas: cena({ nao_lidas: 1 }) });
+    const r = await marcar(t, { corpo: { conversa_id: "c1", lida: false } });
+    ok("183h marcar como não lida vai com `read: false`", r.corpo.marcou === true
+       && JSON.stringify(lidas(t)) === JSON.stringify([{ number: "5571988887777@s.whatsapp.net", read: false }]), JSON.stringify([r, lidas(t)]));
+    t.sb.dados.conversas[0].nao_lidas = 0;
+    const tarde = await marcar(t, { corpo: { conversa_id: "c1", lida: false } });
+    ok("e, se alguém já a marcou como lida, não vai", tarde.corpo.marcou === false && lidas(t).length === 1, JSON.stringify(tarde));
+    await t.parar();
+  }
+
+  // ---- 183i. marcada como não lida NO CELULAR ----
+  {
+    const t = await subirTudo(LIGADA, { tabelas: { ...cena(),
+      contatos: [{ id: "k1", numero: "5571988887777", nome: "Contato de prova" }, { id: "kg", numero: "grupo:120363000000000001", nome: "Grupo" }],
+      conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", nao_lidas: 0 }, { id: "cg", advogado_id: TELEFONE.id, contato_id: "kg", nao_lidas: 0 }] } });
+    const doCelular = async (chat = {}) => {
+      const r = await fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ EventType: "chats", owner: TELEFONE.numero, chat: { id: "r0123456789abcd", phone: "+55 71 98888-7777",
+          wa_chatid: "557188887777@s.whatsapp.net", wa_unreadCount: 1, wa_lastMsgTimestamp: Date.now() - 20 * 60000, ...chat } }) });
+      await espera(400);
+      return r.status;
+    };
+    const selo = (id = "c1") => t.sb.dados.conversas.find((c) => c.id === id).nao_lidas;
+    await doCelular({ wa_unreadCount: 0 });
+    ok("183i abrir no celular (o contador zerado) não mexe no Zorvin", selo() === 0);
+    await doCelular({ wa_unreadCount: 5 });
+    ok("nem o retrato de uma conversa com várias por ler", selo() === 0, String(selo()));
+    await doCelular({ wa_lastMsgTimestamp: Date.now() - 2000 });
+    ok("nem o que vem junto de uma mensagem que acabou de chegar", selo() === 0, String(selo()));
+    const s = await doCelular();
+    ok("marcar como não lida no celular acende o selo no Zorvin, com o número na outra forma do nono dígito", s === 200 && selo() === 1, String(selo()));
+    await doCelular({ wa_chatid: "120363000000000001@g.us", phone: "", wa_isGroup: true });
+    ok("no grupo também", selo("cg") === 1, String(selo("cg")));
+    ok("e o aviso não vai para a caixa de entrada", !t.sb.dados.eventos_recebidos.length, String(t.sb.dados.eventos_recebidos.length));
+
+    // DOIS CLIQUES SEGUIDOS no Zorvin: o "não lida" volta como aviso depois do "lida".
+    await marcar(t, { corpo: { conversa_id: "c1", lida: false } });
+    t.sb.dados.conversas[0].nao_lidas = 0;
+    await marcar(t);
+    await doCelular();
+    ok("e a marca que saiu daqui, voltando atrasada, não desfaz a seguinte", selo() === 0 && lidas(t).length === 2, JSON.stringify([selo(), lidas(t)]));
+    await t.parar();
+
+    const d = await subirTudo({}, { tabelas: cena() });
+    const r = await fetch(`http://127.0.0.1:${d.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ EventType: "chats", owner: TELEFONE.numero, chat: { wa_chatid: "5571988887777@s.whatsapp.net", wa_unreadCount: 1, wa_lastMsgTimestamp: 1 } }) });
+    await espera(400);
+    ok("desligado, nada muda", r.status === 200 && d.sb.dados.conversas[0].nao_lidas === 0);
+    await d.parar();
+  }
+
   // ---- 183d. o grupo ----
   {
     const t = await subirTudo(LIGADA, { tabelas: cena({}, { numero: "grupo:120363000000000001" }) });

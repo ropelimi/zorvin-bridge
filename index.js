@@ -3147,6 +3147,15 @@ app.post('/webhook', async (req, res) => {
   //  O CUSTO É UMA IDA AO BANCO antes de responder — algumas dezenas de
   //  milissegundos. É o preço de a promessa ser verdadeira.
   // ------------------------------------------------------------
+  // O AVISO DE CONVERSA MARCADA NO CELULAR (30/12) não passa pela caixa: não é
+  // mensagem de cliente, a linha inteira do contato vem nele, e perdê-lo só
+  // deixa um selo por acender. Só o telefone inscrito em `chats` o manda.
+  if (String((req.body && req.body.EventType) || '').toLowerCase() === 'chats') {
+    res.status(200).send('OK');
+    marcadaNoCelular(req.body).catch((e) => console.log('não lida no celular:', (e && e.message) || e));
+    return;
+  }
+
   const guardado = await guardarNaCaixaDeEntrada(req.body);
 
   if (guardado.recusar) {
@@ -9916,7 +9925,7 @@ app.post('/contato/foto', rotaVantoro(async (req) => {
 //  para fazer ela ser lida também no WhatsApp?" O sentido contrário já existe:
 //  ver "RESPONDEU PELO CELULAR? ENTÃO JÁ LEU", no webhook. Ele confirmou a
 //  régua de lá: vale quando se RESPONDE pelo aparelho, e não quando a conversa
-//  só foi aberta nele.
+//  só foi aberta nele. O "não lida" marcado no aparelho: `marcadaNoCelular`.
 //
 //  O CONTATO VÊ. `POST /chat/read` zera o contador do aparelho e, com a
 //  confirmação de leitura ligada nele, manda os tiques azuis. Por isso:
@@ -9927,8 +9936,10 @@ app.post('/contato/foto', rotaVantoro(async (req) => {
 //      nada disto roda e o painel nem chama esta rota;
 //    - o Quazar não passa por aqui: quem chama é a tela, com uma pessoa.
 //
-//  "MARCAR COMO NÃO LIDA" FICA SÓ NO ZORVIN. A rota aceita `read: false`, mas
-//  ela não desfaz o tique azul que o contato já viu, e não foi pedido.
+//  "MARCAR COMO NÃO LIDA" VAI TAMBÉM, com `lida: false` (pedido dele, no mesmo
+//  dia: "quando marcar como não lida no Zorvin, também ficar como não lida no
+//  WhatsApp, e vice e versa"). O contato não vê nada, e o tique azul que ele já
+//  viu não volta atrás.
 //
 //  O PAINEL GRAVA NO BANCO PRIMEIRO e chama aqui depois: a falha do WhatsApp
 //  não desfaz a marca do Zorvin. E a ponte RELÊ o selo antes de avisar: se o
@@ -9951,6 +9962,59 @@ function enderecosDaConversa(numero) {
   return [...new Set([primeiro, ...outras])].map((n) => `${n}@s.whatsapp.net`);
 }
 
+// ------------------------------------------------------------
+//  E DO CELULAR PARA CÁ: SÓ O "MARCAR COMO NÃO LIDA" (30/12)
+//
+//  MEDIDO com o celular do Rodrigo, em 30/12: marcar uma conversa já lida como
+//  não lida faz a Uazapi mandar um `chats`, em segundos, com
+//  `wa_unreadCount: 1` e a hora da última mensagem de antes. A documentação
+//  não diz quando esse evento sai, e por isso a régua é estreita:
+//
+//    - EXATAMENTE UM. Conversa com cinco por ler no aparelho não pode ser
+//      "marcada" (já está não lida), e um retrato dela chega por outros
+//      motivos (o nome, a etiqueta). Acender o selo por isso devolveria à
+//      equipe conversa já tratada;
+//    - SEM MENSAGEM RECENTE: a que acabou de chegar soma no selo sozinha;
+//    - A CONVERSA LIDA NO ZORVIN, e sem marca NOSSA agora há pouco: a marca
+//      que mandamos volta como evento, e o "não lida" de um clique chegaria
+//      depois do "lida" do clique seguinte.
+//
+//  O ZERO NÃO FAZ NADA: o aparelho zera ao só ABRIR a conversa, e o Rodrigo
+//  pediu que abrir no celular não marque como lida aqui.
+// ------------------------------------------------------------
+const MARCA_NOSSA_MS = 15 * 1000;
+const MENSAGEM_RECENTE_MS = 20 * 1000;
+const marcadasPorNos = new Map();   // conversa → quando
+
+function anotarMarcaNossa(conversaId) {
+  const agora = Date.now();
+  for (const [id, quando] of marcadasPorNos) if (agora - quando > MARCA_NOSSA_MS) marcadasPorNos.delete(id);
+  marcadasPorNos.set(String(conversaId), agora);
+}
+
+async function marcadaNoCelular(corpo) {
+  if (!LIDA_NO_WHATSAPP) return;
+  const chat = (corpo && corpo.chat) || {};
+  if (Number(chat.wa_unreadCount) !== 1) return;
+  const cru = Number(chat.wa_lastMsgTimestamp) || 0;
+  const ultima = cru > 0 && cru < 1e12 ? cru * 1000 : cru;
+  if (Date.now() - ultima < MENSAGEM_RECENTE_MS) return;
+
+  const jid = String(chat.wa_chatid || '');
+  // O `@lid` não é telefone: aí vale o `phone`, que é.
+  const endereco = jid && !jid.includes('@lid') ? jid : String(chat.phone || '');
+  if (!endereco) return;
+  const conversaId = await acharConversaDaMensagem(
+    { owner: corpo.owner, chat: { phone: endereco } },
+    { owner: corpo.owner, chatid: endereco, fromMe: true });
+  if (!conversaId) return;
+  if (Date.now() - (marcadasPorNos.get(String(conversaId)) || 0) < MARCA_NOSSA_MS) return;
+  const { data, error } = await supabase.from('conversas')
+    .update({ nao_lidas: 1 }).eq('id', conversaId).eq('nao_lidas', 0).select('id');
+  if (error) throw new Error(error.message);
+  if (data && data.length) console.log(`Não lida no celular: a conversa ${conversaId} voltou a não lida no Zorvin.`);
+}
+
 app.options('/conversa/lida', (req, res) => { liberarCors(res); res.sendStatus(204); });
 app.post('/conversa/lida', rotaVantoro(async (req) => {
   if (!LIDA_NO_WHATSAPP) return { status: 200, corpo: { ok: true, marcou: false, motivo: 'desligado' } };
@@ -9968,9 +10032,11 @@ app.post('/conversa/lida', rotaVantoro(async (req) => {
   if (!conv || !conv.contato || !conv.advogado) {
     return { status: 404, corpo: { ok: false, erro: 'Não achei essa conversa.' } };
   }
-  // Chegou mensagem nova (ou alguém a devolveu para não lida) depois do clique.
-  if (Number(conv.nao_lidas) > 0) {
-    return { status: 200, corpo: { ok: true, marcou: false, motivo: 'por_ler' } };
+  // O BANCO MUDOU DEPOIS DO CLIQUE: chegou mensagem nova, ou outra pessoa
+  // marcou o contrário. O que vale é o de agora, e quem o mudou avisa.
+  const lida = !(req.body && req.body.lida === false);
+  if (lida !== !(Number(conv.nao_lidas) > 0)) {
+    return { status: 200, corpo: { ok: true, marcou: false, motivo: lida ? 'por_ler' : 'ja_lida' } };
   }
   // DESATIVAR TEM DE DESATIVAR: a mesma régua da fila de envio.
   if (conv.advogado.ativo === false) {
@@ -9981,6 +10047,7 @@ app.post('/conversa/lida', rotaVantoro(async (req) => {
   }
 
   const servidor = (conv.advogado.servidor || 'https://novaera.uazapi.com').replace(/\/$/, '');
+  anotarMarcaNossa(conversaId);
   let ultimo = 'sem número para avisar';
   for (const endereco of enderecosDaConversa(conv.contato.numero)) {
     let r;
@@ -9988,7 +10055,7 @@ app.post('/conversa/lida', rotaVantoro(async (req) => {
       r = await fetchComTimeout(`${servidor}/chat/read`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'token': conv.advogado.token },
-        body: JSON.stringify({ number: endereco, read: true }),
+        body: JSON.stringify({ number: endereco, read: lida }),
       }, 20000);
     } catch (e) {
       ultimo = (e && e.message) || 'sem resposta';
@@ -9997,6 +10064,7 @@ app.post('/conversa/lida', rotaVantoro(async (req) => {
     const dados = await r.json().catch(() => null);
     // 200 NÃO BASTA: a Uazapi já respondeu OK com a recusa escrita no corpo.
     if (r.ok && !(dados && (dados.success === false || dados.error))) {
+      anotarMarcaNossa(conversaId);
       return { status: 200, corpo: { ok: true, marcou: true } };
     }
     ultimo = `Uazapi respondeu ${r.status}`;
@@ -10004,7 +10072,7 @@ app.post('/conversa/lida', rotaVantoro(async (req) => {
   }
   // SEM O NÚMERO DO CONTATO NO LOG.
   console.log(`lida no WhatsApp: não consegui na conversa ${conversaId}: ${ultimo}`);
-  return { status: 502, corpo: { ok: false, erro: 'O WhatsApp não confirmou a leitura.' } };
+  return { status: 502, corpo: { ok: false, erro: 'O WhatsApp não confirmou a marca.' } };
 }));
 
 // ------------------------------------------------------------
