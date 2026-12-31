@@ -52,7 +52,8 @@ Não há tabela para criar nem SQL para colar.
 
 ## Antes de começar
 
-Uma lista do que o cliente precisa ter, cada coisa numa conta DELE:
+Uma lista do que o cliente precisa ter, cada coisa numa conta DELE (menos as duas
+chaves de inteligência artificial, que saem das contas do Rodrigo; ver abaixo):
 
 | o quê | onde | para quê |
 |---|---|---|
@@ -65,8 +66,8 @@ Uma lista do que o cliente precisa ter, cada coisa numa conta DELE:
 
 ### As duas chaves de inteligência artificial
 
-As contas da Anthropic e do Groq são **do Rodrigo**, com **uma chave por
-cliente**. Nunca a mesma chave em dois clientes: assim se vê quanto cada um
+As contas da Anthropic e do Groq são **do Rodrigo** (decidido por ele em 30/12),
+com **uma chave por cliente**. Nunca a mesma chave em dois clientes: assim se vê quanto cada um
 gasta, e a chave de um que saia é apagada sem parar os outros.
 
 - **Anthropic:** um *workspace* com o nome do cliente (Settings → Workspaces), a
