@@ -247,7 +247,7 @@ alguém com "@", como no WhatsApp.
 
 | peça | o quê |
 |---|---|
-| `departamentos.assinar_mensagens` (093) | o departamento cujas conversas assinam. Nasce ligado só no Acordos (a semente `assinatura:acordos-093`): desligado depois, rodar de novo não religa |
+| `departamentos.assinar_mensagens` (093) | o departamento cujas conversas assinavam. **Desde o 100 ninguém mais a lê** (só a ponte num banco sem o 100): quem manda é `departamentos.assinatura` |
 | `fila_envio.mencoes` (093) | quem a mensagem marca: `[{numero, nome}]`, escrito pelo painel |
 | `zorvin_participantes_do_grupo` (093) | quem está em cada grupo (o contato do grupo, o número, o lid e o nome), anotado pela ponte a cada mensagem de grupo e semeado da caixa de entrada. Quem entrou lê os dos grupos que vê; só a ponte grava |
 
@@ -258,9 +258,8 @@ alguém com "@", como no WhatsApp.
   Quazar, o aviso de audiência, a captação e a mandada pelo celular não;
 - no texto, na legenda do anexo e na correção (a edição troca o texto inteiro);
   o anexo sem legenda ganha o nome sozinho; o áudio e a figurinha, nada;
-- no grupo (`grupo:` no número do contato) de qualquer telefone, ou no
-  departamento que assina (lido de 5 em 5 minutos; sem o 093, nenhum, e o
-  grupo continua assinando);
+- **onde assina se escolhe no painel** desde 30/12 (script 100): ver "A
+  assinatura se escolhe", logo abaixo;
 - **só o que vai ao WhatsApp muda**: o histórico guarda o texto como foi
   escrito (a bolha já diz quem mandou), e o eco do envio é conferido contra as
   formas possíveis (`textosPossiveisDoItem`).
@@ -282,7 +281,34 @@ no log.
 Prova: seção 175 (o grupo assinado com a menção em número e `mentions`, a foto com a menção na legenda, o
 Comercial sem assinar, o Acordos assinando, o Quazar e a mensagem sem autor
 sem assinar, o anexo sem legenda, o texto guardado como foi escrito, o
-participante anotado, o "@lid" virando o nome, e sem o 093).
+participante anotado, o "@lid" virando o nome, e sem o 100).
+
+### A assinatura se escolhe (script 100, 30/12)
+
+Pedido do Rodrigo, ao ver a assinatura num grupo da Ropelimi: *"Por padrão não
+pode aparecer a assinatura, pois isso é personalizado para o cliente Canaverde e
+Aguiar"*, com uma opção nas configurações: desligada, só em grupos, só nas
+conversas, ou os dois. O grupo assinava **sempre**, em qualquer cliente.
+
+| onde | o quê |
+|---|---|
+| `zorvin_palavras.assinatura` | a do Zorvin inteiro: `nenhuma` (o padrão), `grupos`, `conversas` ou `todas`. Vale também para o telefone sem departamento |
+| `departamentos.assinatura` | a do departamento, quando é diferente. Nula = igual ao Zorvin inteiro |
+
+- **O escritório ficou como estava**: geral `grupos`, Acordos `todas`. O script
+  herda isso de `assinar_mensagens` só na vez que cria as colunas; nos outros
+  clientes, e em todo cliente novo, nasce desligada.
+- A ponte relê a escolha a cada **10 segundos** (`ASSINATURA_RELER_MS`), e a tela
+  diz isso. Vale a escolha **da hora de sair**: a agendada, a que espera na fila
+  e a correção seguem o que estiver marcado naquele momento. Corrigir, com a
+  assinatura já desligada, uma mensagem que saiu assinada a deixa sem.
+- O eco é conferido com e sem a assinatura, qualquer que seja a escolha.
+- Sem o 100, a régua do 093. Banco fora na primeira leitura: a mensagem da
+  equipe espera na fila (`tentarDeNovoMaisTarde`), em vez de sair do jeito errado.
+- A tela: "Assinatura nas mensagens", em Departamentos e acessos
+  (`AssinaturaDasMensagens.jsx`, no painel).
+
+Prova: seção 184.
 
 ## A fila restrita: o núcleo da UNG (script 094, 10/12)
 

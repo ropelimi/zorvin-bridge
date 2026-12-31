@@ -34901,8 +34901,10 @@ console.log("\n175. A assinatura e as menções (093)");
   const GRUPO = "120363000000000175@g.us";
   const tabelas = {
     advogados: [{ ...TELEFONE }, { ...ACORDOS }],
-    departamentos: [{ id: 1, nome: "Comercial", slug: "comercial", ordem: 1, ativo: true, assinar_mensagens: false },
-                    { id: 2, nome: "Acordos", slug: "acordos", ordem: 2, ativo: true, assinar_mensagens: true }],
+    // O ESCRITÓRIO DEPOIS DO 100: todo grupo, e todas as conversas do Acordos.
+    zorvin_palavras: [{ id: true, assinatura: "grupos" }],
+    departamentos: [{ id: 1, nome: "Comercial", slug: "comercial", ordem: 1, ativo: true, assinar_mensagens: false, assinatura: null },
+                    { id: 2, nome: "Acordos", slug: "acordos", ordem: 2, ativo: true, assinar_mensagens: true, assinatura: "todas" }],
     contatos: [{ id: "k1", numero: "grupo:120363000000000175" }, { id: "k2", numero: "5571988881175" }, { id: "k3", numero: "5571988882175" }],
     conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1" }, { id: "c2", advogado_id: TELEFONE.id, contato_id: "k2" },
                 { id: "c3", advogado_id: ACORDOS.id, contato_id: "k3" }],
@@ -34969,18 +34971,163 @@ console.log("\n175. A assinatura e as menções (093)");
   ok("e o número de quem escreveu vira mais um na lista", (t.sb.dados.zorvin_participantes_do_grupo || []).length === 2, JSON.stringify(t.sb.dados.zorvin_participantes_do_grupo));
   await t.parar();
 
-  // ---- 175i. sem o 093: nenhum departamento assina, e o grupo continua assinando ----
-  const t2 = await subirTudo({}, { tabelas: { ...tabelas, departamentos: [{ id: 1, nome: "Comercial", slug: "comercial", ordem: 1, ativo: true }],
-    zorvin_participantes_do_grupo: undefined } , semTabelas: ["zorvin_participantes_do_grupo"] });
+  // ---- 175i. sem o 100, a régua do 093: o grupo e o departamento que já assinava ----
+  const t2 = await subirTudo({}, { tabelas: { ...tabelas,
+    departamentos: [{ id: 1, nome: "Comercial", slug: "comercial", ordem: 1, ativo: true, assinar_mensagens: false },
+                    { id: 2, nome: "Acordos", slug: "acordos", ordem: 2, ativo: true, assinar_mensagens: true }] },
+    semColunas: { zorvin_palavras: ["assinatura"], departamentos: ["assinatura"] } });
   for (const a of t2.sb.dados.advogados) a.servidor = TELEFONE.servidor;
-  t2.sb.dados.fila_envio.push(item(1, "c1", { texto: "GRUPO-SEM-093" }), item(2, "c2", { texto: "PESSOA-SEM-093" }));
+  t2.sb.dados.fila_envio.push(item(1, "c1", { texto: "GRUPO-SEM-100" }), item(2, "c2", { texto: "PESSOA-SEM-100" }), item(3, "c3", { texto: "ACORDOS-SEM-100" }));
   await fetch(`http://127.0.0.1:${t2.porta}/ping`);
-  const s2 = () => t2.uaz.recebidas.filter((c) => /\/send\//.test(c.caminho));
-  for (let i = 0; i < 30 && s2().length < 2; i++) await espera(250);
-  const a2 = s2().find((c) => /GRUPO-SEM/.test(c.corpo.text)); const b2 = s2().find((c) => /PESSOA-SEM/.test(c.corpo.text));
-  ok("175i sem o 093, o grupo assina e o resto sai como sempre", a2 && a2.corpo.text === "*Rodrigo Sousa:*\nGRUPO-SEM-093" && b2 && b2.corpo.text === "PESSOA-SEM-093",
-     JSON.stringify(s2().map((c) => c.corpo)));
+  const s2 = () => t2.uaz.recebidas.filter((c) => /\/send\//.test(c.caminho)).map((c) => c.corpo.text);
+  for (let i = 0; i < 40 && s2().length < 3; i++) await espera(250);
+  ok("175i sem o 100, o grupo e o Acordos assinam como antes, e o resto não",
+     JSON.stringify([...s2()].sort()) === JSON.stringify(["*Rodrigo Sousa:*\nACORDOS-SEM-100", "*Rodrigo Sousa:*\nGRUPO-SEM-100", "PESSOA-SEM-100"]), JSON.stringify(s2()));
   await t2.parar();
+}
+
+// ============================================================
+//  184. A ASSINATURA SE ESCOLHE (100)
+//
+//  O grupo assinava sempre, em qualquer cliente. A seção guarda:
+//    - o cliente novo não assina em lugar nenhum;
+//    - cada uma das quatro escolhas, e a do departamento na frente da geral;
+//    - a troca vale em segundos, para a mensagem e para a correção;
+//    - o eco assinado confirma o envio com a assinatura já desligada;
+//    - o banco que tropeça não faz a mensagem sair do jeito errado: ela espera;
+//    - o script, num Postgres de verdade: a herança do escritório, o cliente
+//      novo desligado, e rodar de novo não desfaz a escolha da tela.
+// ============================================================
+console.log("\n184. A assinatura se escolhe (100)");
+{
+  const comEscolha = (geral, doDep = null) => ({
+    zorvin_palavras: [{ id: true, assinatura: geral }],
+    departamentos: [{ id: 1, nome: "Ropelimi", slug: "ropelimi", ordem: 1, ativo: true, assinatura: doDep }],
+    contatos: [{ id: "k1", numero: "grupo:120363000000000184" }, { id: "k2", numero: "5571988881184" }],
+    conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1" }, { id: "c2", advogado_id: TELEFONE.id, contato_id: "k2" }],
+  });
+  let seq = 0;
+  const item = (conv, texto, extra = {}) => ({ id: ++seq, conversa_id: conv, tipo: "texto", status: "pendente", tentativas: 0, texto,
+    criado_em: new Date().toISOString(), enviado_por: "Rodrigo Sousa", enviado_por_id: "u1", ...extra });
+  const ligar = async (tabelas, dep, opcoes = {}) => {
+    const t = await subirTudo({}, { tabelas, ...opcoes });
+    for (const a of t.sb.dados.advogados) { a.servidor = TELEFONE.servidor; a.departamento_id = dep; }
+    return t;
+  };
+  const corpos = (t) => t.uaz.recebidas.filter((c) => /^\/(send\/|message\/edit)/.test(c.caminho)).map((c) => c.corpo.text);
+  const esperarOs = async (t, n) => { for (let i = 0; i < 60 && corpos(t).length < n; i++) await espera(250); return corpos(t); };
+  const COM = (x) => `*Rodrigo Sousa:*\n${x}`;
+
+  // ---- 184a. as quatro escolhas, e a do departamento ----
+  const CENAS = [
+    ["nenhuma", null, 1, false, false, "desligada (o cliente novo)"],
+    ["grupos", null, 1, true, false, "só em grupos"],
+    ["conversas", null, 1, false, true, "só nas conversas"],
+    ["todas", null, 1, true, true, "grupos e conversas"],
+    ["todas", "nenhuma", 1, false, false, "o departamento desligado, com o Zorvin inteiro ligado"],
+    ["nenhuma", "conversas", 1, false, true, "o departamento ligado, com o Zorvin inteiro desligado"],
+    ["grupos", "nenhuma", null, true, false, "o telefone sem departamento segue o Zorvin inteiro"],
+  ];
+  for (const [geral, doDep, dep, noGrupo, naConversa, nome] of CENAS) {
+    const t = await ligar(comEscolha(geral, doDep), dep);
+    t.sb.dados.fila_envio.push(item("c1", "NO-GRUPO"), item("c2", "NA-CONVERSA"),
+      item("c1", "", { tipo: "documento", midia_url: "https://exemplo.supabase.co/storage/v1/object/public/anexos/x.pdf", midia_mime: "application/pdf", midia_nome: "x.pdf" }));
+    const s = await esperarOs(t, 3);
+    ok(`184a ${nome}`, s.length === 3 && s.includes(noGrupo ? COM("NO-GRUPO") : "NO-GRUPO") && s.includes(naConversa ? COM("NA-CONVERSA") : "NA-CONVERSA")
+       && s.includes(noGrupo ? "*Rodrigo Sousa*" : ""), JSON.stringify(s));
+    await t.parar();
+  }
+
+  // ---- 184b. a troca vale em segundos, e a correção segue a escolha de agora ----
+  {
+    const t = await ligar(comEscolha("todas"), 1);
+    t.sb.dados.mensagens.push({ id: "m-ed", conversa_id: "c1", origem: "advogado", tipo: "texto", texto: "ERRADO", id_uazapi: "ED-184" });
+    t.sb.dados.fila_envio.push(item("c1", "ANTES"));
+    await esperarOs(t, 1);
+    t.sb.dados.zorvin_palavras[0].assinatura = "nenhuma";
+    await espera(10500);
+    t.sb.dados.fila_envio.push(item("c1", "DEPOIS"), item("c1", "CERTO", { tipo: "edicao", responder_id_uazapi: "ED-184" }));
+    const s = await esperarOs(t, 3);
+    ok("184b desligada na tela, a mensagem seguinte já sai sem a assinatura", s[0] === COM("ANTES") && s.includes("DEPOIS"), JSON.stringify(s));
+    ok("…e a correção também", s.includes("CERTO"), JSON.stringify(s));
+    // O ECO ASSINADO DE UM ENVIO QUE FALHOU, com a escolha já desligada.
+    const quando = new Date().toISOString();
+    t.sb.dados.fila_envio.push(item("c2", "NO MEIO DA TROCA", { status: "erro", tentativas: 1, enviando_em: quando, criado_em: quando }));
+    const doEco = t.sb.dados.fila_envio[t.sb.dados.fila_envio.length - 1];
+    await fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      EventType: "messages", owner: TELEFONE.numero, chat: { phone: "5571988881184", wa_chatid: "5571988881184@s.whatsapp.net" },
+      message: { id: "ECO-184", messageid: "ECO-184", chatid: "5571988881184@s.whatsapp.net", fromMe: true, wasSentByApi: true, isGroup: false,
+        messageType: "ExtendedTextMessage", text: COM("NO MEIO DA TROCA"), content: { text: COM("NO MEIO DA TROCA") }, messageTimestamp: Date.now() } }) });
+    for (let i = 0; i < 40 && doEco.status !== "enviada"; i++) await espera(150);
+    ok("184c o eco assinado confirma o envio mesmo com a assinatura já desligada", doEco.status === "enviada", JSON.stringify(doEco));
+    const m = t.sb.dados.mensagens.find((x) => x.id_uazapi === "ECO-184");
+    ok("…e a conversa guarda o texto como foi escrito", m && m.texto === "NO MEIO DA TROCA", JSON.stringify(m));
+    await t.parar();
+  }
+
+  // ---- 184d. o banco tropeça na primeira leitura: a mensagem espera ----
+  {
+    const t = await ligar(comEscolha("nenhuma"), 1, { quebrar: (metodo, tabela) => (metodo === "GET" && tabela === "zorvin_palavras" ? "banco fora" : null) });
+    t.sb.dados.fila_envio.push(item("c1", "ESPERA"), item("c1", "DO-QUAZAR", { pelo_quazar: true }));
+    const [doItem] = t.sb.dados.fila_envio;
+    await esperarOs(t, 1);
+    for (let i = 0; i < 40 && !doItem.tentar_em; i++) await espera(150);
+    ok("184d sem saber onde a assinatura vale, a mensagem da equipe espera na fila", doItem.status === "pendente" && Boolean(doItem.tentar_em), JSON.stringify(doItem));
+    ok("…e quem nunca assina sai na hora", JSON.stringify(corpos(t)) === JSON.stringify(["DO-QUAZAR"]), JSON.stringify(corpos(t)));
+    await t.parar();
+  }
+
+  // ---- 184e. o script, num Postgres de verdade ----
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 100 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (184e pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg"); const fs = await import("node:fs");
+    const S100 = fs.readFileSync(new URL("../sql/automaticos/100-a-assinatura-se-escolhe.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const bancos = [], clientes = [];
+    const banco = async (esquema) => {
+      const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+      await raiz.query(`create database ${nome}`); bancos.push(nome);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      const c = new pg.Client({ connectionString: u.toString(), ssl: false }); await c.connect(); clientes.push(c);
+      if (esquema) await c.query(esquema);
+      return c;
+    };
+    const TABELAS_100 = `create table zorvin_palavras (id boolean primary key default true check (id), singular text not null default 'advogado');
+      insert into zorvin_palavras default values;
+      create table departamentos (id bigint primary key, nome text not null, slug text, assinar_mensagens boolean not null default false);`;
+    const rodar = async (c) => { const x = await c.query(S100); return Object.fromEntries((Array.isArray(x) ? x[x.length - 1] : x).rows.map((l) => [l.item, l.resposta])); };
+    const como = async (c) => ({ geral: (await c.query("select assinatura from zorvin_palavras")).rows[0].assinatura,
+      dep: Object.fromEntries((await c.query("select slug, assinatura from departamentos order by id")).rows.map((l) => [l.slug, l.assinatura])) });
+    const recusa = async (c, sql) => { try { await c.query(sql); return null; } catch (e) { return e.code; } };
+    try {
+      const vazio = await rodar(await banco());
+      ok("184e num banco limpo, não faz nada", vazio["sem as tabelas do Zorvin"] === "nada a fazer aqui", JSON.stringify(vazio));
+      const esc = await banco(`${TABELAS_100} insert into departamentos values (1, 'Acordos', 'acordos', true), (2, 'Interno', 'interno', false), (3, 'Comercial', 'comercial', false);`);
+      const conf = await rodar(esc);
+      ok("184f o escritório herda o que tinha: todo grupo, e o Acordos em tudo",
+         JSON.stringify(await como(esc)) === JSON.stringify({ geral: "grupos", dep: { acordos: "todas", interno: null, comercial: null } }), JSON.stringify(await como(esc)));
+      ok("…e a conferência diz", conf["a assinatura no Zorvin inteiro"] === "grupos" && conf["departamentos com escolha própria"] === "Acordos: todas", JSON.stringify(conf));
+      await esc.query("update zorvin_palavras set assinatura = 'nenhuma' where id; update departamentos set assinatura = null where id = 1");
+      await rodar(esc);
+      ok("184g desligada na tela, rodar de novo não religa", JSON.stringify(await como(esc)) === JSON.stringify({ geral: "nenhuma", dep: { acordos: null, interno: null, comercial: null } }), JSON.stringify(await como(esc)));
+      const rop = await banco(`${TABELAS_100} insert into departamentos values (1, 'Ropelimi', 'ropelimi', false);`);
+      await rodar(rop);
+      ok("184h onde ninguém assinava, nasce desligada, inclusive nos grupos", JSON.stringify(await como(rop)) === JSON.stringify({ geral: "nenhuma", dep: { ropelimi: null } }), JSON.stringify(await como(rop)));
+      const ung = await banco(TABELAS_100);
+      await rodar(ung);
+      ok("…e também sem departamento nenhum", (await como(ung)).geral === "nenhuma", JSON.stringify(await como(ung)));
+      ok("…e o banco só aceita as quatro escolhas", await recusa(rop, "update zorvin_palavras set assinatura = 'sim' where id") === "23514"
+         && await recusa(rop, "update departamentos set assinatura = 'sim' where id = 1") === "23514");
+    } finally {
+      for (const c of clientes) await c.end().catch(() => {});
+      for (const n of bancos) await raiz.query(`drop database if exists ${n}`).catch(() => {});
+      await raiz.end();
+    }
+  }
 }
 
 
