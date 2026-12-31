@@ -35897,5 +35897,149 @@ console.log("\n183. O CRM: os contatos salvos no celular");
   }
 }
 
+// ============================================================
+// 185. O STATUS DO WHATSAPP (30/12)
+//    Pedido do Rodrigo: ver os status dos contatos e postar os do telefone.
+//    O que se guarda: nada entra no banco nem no depósito; só vê quem alcança
+//    o telefone, e só posta quem administra (ou a equipe, com a variável); o
+//    arquivo é o de um status da lista, e não o de uma conversa; quem recebe é
+//    dito sempre; a postagem sem resposta não é tentada de novo.
+// ============================================================
+console.log("\n185. O status do WhatsApp");
+{
+  const pedidos = [];
+  let demora = 0, posta = { status: 200, corpo: { Id: "NOVO1", status: "Pending", debug: { selected_recipient_count: 245, discarded_recipient_count: 0 } } };
+  const agora = Date.now(), ha = (h) => agora - h * 3600e3;
+  const base = { chatid: "status@broadcast", isStatus: true, isGroup: false, fromMe: false };
+  const historico = [
+    { ...base, messageid: "S1", sender_pn: "5571900000001@s.whatsapp.net", senderName: "apelido", messageType: "ExtendedTextMessage", type: "text", mediaType: "", text: "SEGREDO DO STATUS", content: { text: "SEGREDO DO STATUS", backgroundArgb: 4280979414 }, messageTimestamp: ha(1) },
+    { ...base, messageid: "S2", sender_pn: "5571900000001@s.whatsapp.net", senderName: "apelido", messageType: "ImageMessage", type: "media", mediaType: "image", text: "legenda", content: { caption: "legenda", mimetype: "image/jpeg" }, messageTimestamp: ha(3) },
+    { ...base, messageid: "S3", sender_pn: "5571900000002@s.whatsapp.net", senderName: "Loja", messageType: "VideoMessage", type: "media", mediaType: "video", content: { seconds: 12 }, messageTimestamp: ha(2) },
+    { ...base, messageid: "VELHO", sender_pn: "5571900000002@s.whatsapp.net", senderName: "Loja", messageType: "ImageMessage", type: "media", mediaType: "image", messageTimestamp: ha(25) },
+    { ...base, messageid: "FECHADO", sender_pn: "5571900000003@s.whatsapp.net", messageType: "error", messageTimestamp: ha(4) },
+    { ...base, messageid: "MEU1", fromMe: true, sender: "5567900000001@s.whatsapp.net", messageType: "ExtendedTextMessage", type: "text", text: "Aberto até as 12h", messageTimestamp: Math.floor(ha(5) / 1000) },
+  ];
+  const uaz = http.createServer(async (req, res) => {
+    let corpo = ""; for await (const p of req) corpo += p;
+    let json = null; try { json = JSON.parse(corpo); } catch (_) { /* nulo */ }
+    pedidos.push({ caminho: req.url, token: req.headers.token, corpo: json });
+    const responder = (st, o) => { res.writeHead(st, { "Content-Type": "application/json" }); res.end(JSON.stringify(o)); };
+    if (req.url === "/message/find") return responder(200, { messages: historico });
+    if (req.url === "/message/download") return responder(200, { fileURL: `https://arquivos.mentira/${json.id}`, mimetype: "image/jpeg" });
+    if (req.url === "/send/status") { if (demora) await espera(demora); return responder(posta.status, posta.corpo); }
+    responder(200, {});
+  });
+  await new Promise((r) => uaz.listen(0, "127.0.0.1", r));
+  const linha = { ...TELEFONE, id: "l1", nome: "Recepção", token: "tok-status", servidor: `http://127.0.0.1:${uaz.address().port}`, departamento_id: 1, ativo: true };
+  const tabelas = (eu, permissoes = []) => ({
+    advogados: [linha, { ...linha, id: "l2", nome: "Outra", departamento_id: 2 }],
+    usuarios: [{ id: "u1", nome: "Rodrigo", ativo: true, admin: false, ...eu }], permissoes,
+    contatos: [{ id: "k1", numero: "5571900000001", nome: "apelido", nome_zorvin: "Maria do Zorvin" }],
+  });
+  const chamar = (t, metodo, caminho, corpo) => fetch(`http://127.0.0.1:${t.porta}${caminho}`, { method: metodo,
+    headers: { Authorization: "Bearer jwt-bom", "Content-Type": "application/json" }, body: corpo ? JSON.stringify(corpo) : undefined })
+    .then(async (r) => ({ status: r.status, corpo: await r.json().catch(() => null) })).catch((e) => ({ status: 0, corpo: { erro: e.message } }));
+  const idas = (c) => pedidos.filter((p) => p.caminho === c);
+  const FOTO = `data:image/jpeg;base64,${Buffer.from("foto").toString("base64")}`;
+  try {
+    // ---- quem administra vê e posta ----
+    let t = await subirTudo({}, { tabelas: tabelas({ admin: true }) });
+    try {
+      let r = await chamar(t, "GET", "/status/estado");
+      ok("185a a ponte diz que tem status, e quem posta", r.corpo.ligado === true && r.corpo.posta === "admin", JSON.stringify(r.corpo));
+      r = await chamar(t, "GET", "/status/l1");
+      const A = (r.corpo && r.corpo.autores) || [];
+      ok("185b a lista vem por contato, o mais recente primeiro", r.status === 200 && A.length === 3 && A[0].chave === "5571900000001" && A[1].chave === "5571900000002", JSON.stringify(r.corpo));
+      ok("…com o nome do Zorvin, e o do WhatsApp para quem não é contato", A[0] && A[0].nome === "Maria do Zorvin" && A[0].contato_id === "k1" && A[1].nome === "Loja" && !A[1].contato_id, JSON.stringify(A));
+      ok("…os de cada um em ordem, com o tipo e a cor", A[0] && A[0].status.map((s) => s.id).join() === "S2,S1" && A[0].status[0].tipo === "imagem" && /^#[0-9a-f]{6}$/.test(A[0].status[1].cor || ""), JSON.stringify(A[0]));
+      ok("…o de mais de 24 horas não aparece", !JSON.stringify(r.corpo).includes("VELHO"));
+      ok("…o que o WhatsApp não abriu é dito como fechado", A[2] && A[2].status[0].tipo === "fechado", JSON.stringify(A[2]));
+      ok("…o meu vem à parte, com a hora em segundos lida certo", r.corpo.meus.length === 1 && Math.abs(new Date(r.corpo.meus[0].em).getTime() - ha(5)) < 2000, JSON.stringify(r.corpo.meus));
+      ok("…e a chave da Uazapi não sai da ponte", !JSON.stringify(r.corpo).includes("tok-status"));
+      await chamar(t, "GET", "/status/l1");
+      ok("185c a segunda pessoa não custa outra ida à Uazapi", idas("/message/find").length === 1, String(idas("/message/find").length));
+      ok("185d nenhum arquivo é pedido só por listar", idas("/message/download").length === 0);
+      r = await chamar(t, "POST", "/status/l1/arquivo", { id: "S2" });
+      ok("…e o de quem abriu vem pelo endereço da Uazapi", r.corpo.url === "https://arquivos.mentira/S2", JSON.stringify(r));
+      await chamar(t, "POST", "/status/l1/arquivo", { id: "S2" });
+      ok("…pedido uma vez só", idas("/message/download").length === 1);
+      r = await chamar(t, "POST", "/status/l1/arquivo", { id: "MENSAGEM-DE-CONVERSA" });
+      ok("185e o arquivo de uma mensagem que não é status é recusado", r.status === 404 && idas("/message/download").length === 1, JSON.stringify(r));
+
+      r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "Olá" });
+      ok("185f sem dizer quem recebe, não posta", r.status === 400 && !idas("/send/status").length, JSON.stringify(r));
+      r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "Bom dia CONFIDENCIAL", cor: 7, fonte: 2, para: "todos" });
+      let env = idas("/send/status").at(-1);
+      ok("185g o texto vai com a cor e a letra, a todos", r.status === 200 && r.corpo.recebem === 245 && env.token === "tok-status" && env.corpo.type === "text" && env.corpo.background_color === 7 && env.corpo.font === 2 && !("recipients" in env.corpo), JSON.stringify({ r, env }));
+      r = await chamar(t, "POST", "/status/l1", { tipo: "imagem", texto: "leg", arquivo: FOTO, para: ["+55 (71) 90000-0001", "5571900000001"] });
+      env = idas("/send/status").at(-1);
+      ok("185h a foto vai na própria chamada, só a quem foi escolhido", r.status === 200 && env.corpo.type === "image" && env.corpo.file === FOTO && env.corpo.text === "leg" && JSON.stringify(env.corpo.recipients) === '["5571900000001"]', JSON.stringify(env.corpo).slice(0, 200));
+      const antes = idas("/send/status").length;
+      for (const [nome, c] of [["o vazio", { tipo: "texto", texto: " ", para: "todos" }], ["o comprido", { tipo: "texto", texto: "x".repeat(657), para: "todos" }],
+        ["o documento no lugar da foto", { tipo: "imagem", arquivo: "data:application/pdf;base64,AAAA", para: "todos" }], ["o endereço no lugar do arquivo", { tipo: "imagem", arquivo: "https://x/y.jpg", para: "todos" }],
+        ["ninguém escolhido", { tipo: "texto", texto: "a", para: [] }]]) {
+        r = await chamar(t, "POST", "/status/l1", c);
+        ok(`185i ${nome} é recusado sem ir à Uazapi`, r.status === 400 && r.corpo.erro && idas("/send/status").length === antes, JSON.stringify(r));
+      }
+      demora = 400;
+      const dois = await Promise.all([1, 2].map(() => chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "uma vez", para: "todos" })));
+      demora = 0;
+      ok("185j dois cliques juntos são um status", idas("/send/status").length === antes + 1 && dois.map((x) => x.status).sort().join() === "200,409", JSON.stringify(dois));
+      posta = { status: 500, corpo: { error: "x" } };
+      r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "talvez", para: "todos" });
+      ok("185k sem confirmação, diz que pode ter saído e não tenta de novo", r.status === 504 && r.corpo.talvez === true && idas("/send/status").length === antes + 2, JSON.stringify(r));
+      posta = { status: 400, corpo: { error: "font inválida" } };
+      r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "recusado", para: "todos" });
+      ok("…e a recusa diz o motivo", r.status === 502 && /font inválida/.test(r.corpo.erro) && !r.corpo.talvez, JSON.stringify(r));
+      r = await chamar(t, "POST", "/status/l1/apagar", { id: "S1" });
+      ok("185l não apaga o status de um contato", r.status === 404 && !idas("/message/delete").length, JSON.stringify(r));
+      r = await chamar(t, "POST", "/status/l1/apagar", { id: "MEU1" });
+      ok("…e apaga o meu", r.status === 200 && idas("/message/delete").length === 1 && idas("/message/delete")[0].corpo.id === "MEU1", JSON.stringify(r));
+
+      // ---- o aviso de status não vira conversa ----
+      const w = await fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ EventType: "status_posts", owner: TELEFONE.numero, message: historico[0] }) });
+      const w2 = await fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ EventType: "messages", owner: TELEFONE.numero, message: historico[1], chat: { wa_name: "apelido" } }) });
+      await espera(300);
+      ok("185m o aviso de status é aceito e não entra no banco", w.status === 200 && w2.status === 200
+         && !(t.sb.dados.eventos_recebidos || []).length && !(t.sb.dados.conversas || []).length && !(t.sb.dados.mensagens || []).length,
+         JSON.stringify([t.sb.dados.eventos_recebidos, t.sb.dados.conversas, t.sb.dados.mensagens]));
+      ok("185n o log diz quem postou, e não o que foi escrito", /postado por u1/.test(t.registro.join("")) && !/CONFIDENCIAL|SEGREDO DO STATUS|tok-status/.test(t.registro.join("")), t.registro.join("").slice(-300));
+    } finally { await t.parar(); }
+
+    // ---- quem atende: vê o telefone dela, e não posta ----
+    const enviados = idas("/send/status").length;
+    t = await subirTudo({}, { tabelas: tabelas({}, [{ id: 1, usuario_id: "u1", departamento_id: 1, telefone_id: null }]) });
+    try {
+      let r = await chamar(t, "GET", "/status/l1");
+      ok("185o quem atende pelo telefone vê, e a tela sabe que não posta", r.status === 200 && r.corpo.posso_postar === false, JSON.stringify(r).slice(0, 200));
+      r = await chamar(t, "GET", "/status/l2");
+      ok("…o de outro departamento, não", r.status === 403, JSON.stringify(r));
+      r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "oi", para: "todos" });
+      const ap = await chamar(t, "POST", "/status/l1/apagar", { id: "MEU1" });
+      ok("…e não posta nem apaga", r.status === 403 && ap.status === 403 && idas("/send/status").length === enviados, JSON.stringify([r, ap]));
+    } finally { await t.parar(); }
+
+    posta = { status: 200, corpo: { Id: "N2" } };
+    t = await subirTudo({ STATUS_POSTAR: "equipe" }, { tabelas: tabelas({}, [{ id: 1, usuario_id: "u1", departamento_id: null, telefone_id: "l1" }]) });
+    try {
+      const r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "oi", para: "todos" });
+      const o = await chamar(t, "POST", "/status/l2", { tipo: "texto", texto: "oi", para: "todos" });
+      ok("185p com STATUS_POSTAR=equipe, posta quem alcança o telefone, e só nele", r.status === 200 && o.status === 403, JSON.stringify([r, o]));
+    } finally { await t.parar(); }
+
+    for (const [nome, eu, st] of [["quem não tem permissão nenhuma", {}, 403], ["quem só vê a fila restrita", { admin: true, so_encaminhadas: true }, 403], ["a conta desativada", { admin: true, ativo: false }, 403]]) {
+      t = await subirTudo({}, { tabelas: tabelas(eu) });
+      try { const r = await chamar(t, "GET", "/status/l1"); ok(`185q ${nome} não vê`, r.status === st, JSON.stringify(r)); } finally { await t.parar(); }
+    }
+    t = await subirTudo({ STATUS: "desligado" }, { tabelas: tabelas({ admin: true }) });
+    try {
+      const e = await chamar(t, "GET", "/status/estado"), r = await chamar(t, "GET", "/status/l1");
+      ok("185r com STATUS=desligado, a ponte diz que não tem e recusa", e.corpo.ligado === false && r.status === 404, JSON.stringify([e, r]));
+    } finally { await t.parar(); }
+  } finally { uaz.close(); }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
