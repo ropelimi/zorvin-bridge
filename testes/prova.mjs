@@ -34225,12 +34225,15 @@ console.log("\n171. A comparação dos modelos (089)");
     QUAZAR_RESPONDE_PRIMEIRA_MS: "200", QUAZAR_RESPONDE_INTERVALO_MS: "400", QUAZAR_COMPARAR: "", ...extra });
   const esperaAte = async (f, ms = 8000) => { const fim = Date.now() + ms; while (!f() && Date.now() < fim) await espera(60); return f(); };
   const comparacoes = (t) => t.sb.dados.zorvin_quazar_comparacao || [];
+  // A comparação corre AO LADO do envio (compararOsModelos não é esperada), e
+  // numa máquina carregada ela chega primeiro. Espera-se as duas coisas.
+  const naFila = (t) => (t.sb.dados.fila_envio || []).length > 0;
 
   // ---- 171a. a resposta do Sonnet vai ao cliente; a do Haiku só é guardada ----
   {
     const claude = await subirClaude((m) => (/haiku/.test(m || "") ? HAIKU : SONNET));
     const t = await subirTudo(env(claude), { tabelas: tabelas(), rpcs });
-    await esperaAte(() => comparacoes(t).length === 1);
+    await esperaAte(() => comparacoes(t).length === 1 && naFila(t));
     const fila = t.sb.dados.fila_envio || [];
     ok("171a só a resposta do Sonnet vai para a fila", fila.length === 1 && /RESPOSTA-DO-SONNET/.test(fila[0].texto || "")
        && !fila.some((f) => /HAIKU/.test(f.texto || "")), JSON.stringify(fila.map((f) => f.texto)));
@@ -34256,7 +34259,7 @@ console.log("\n171. A comparação dos modelos (089)");
   {
     const claude = await subirClaude((m) => (/haiku/.test(m || "") ? { status: 500, corpo: { type: "error" } } : SONNET));
     const t = await subirTudo(env(claude), { tabelas: tabelas(), rpcs });
-    await esperaAte(() => comparacoes(t).length === 1, 12000);
+    await esperaAte(() => comparacoes(t).length === 1 && naFila(t), 12000);
     const fila = t.sb.dados.fila_envio || [];
     const c = comparacoes(t)[0] || {};
     ok("171b o Haiku que falha não segura a resposta do Sonnet", fila.length === 1 && /RESPOSTA-DO-SONNET/.test(fila[0].texto || ""));
@@ -34279,7 +34282,7 @@ console.log("\n171. A comparação dos modelos (089)");
     const claude = await subirClaude((m) => (/haiku/.test(m || "") ? HAIKU : SONNET));
     const tb = tabelas(); delete tb.zorvin_quazar_comparacao;
     const t = await subirTudo(env(claude), { tabelas: tb, rpcs, semTabelas: ["zorvin_quazar_comparacao"] });
-    await esperaAte(() => /zorvin_quazar_comparacao" não existe/.test(t.registro.join("")));
+    await esperaAte(() => /zorvin_quazar_comparacao" não existe/.test(t.registro.join("")) && naFila(t));
     ok("171d sem a tabela, a resposta sai e o log diz qual script falta", (t.sb.dados.fila_envio || []).length === 1
        && /089-a-comparacao-dos-modelos\.sql/.test(t.registro.join("")), t.registro.join("").slice(-300));
     await t.parar(); await claude.parar();
