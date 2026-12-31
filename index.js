@@ -9560,9 +9560,12 @@ app.options('/linha/:id/conexao', (req, res) => { liberarCors(res); res.sendStat
 app.get('/linha/:id/conexao', soAdmin(async (req) => {
   const { linha, falha } = await linhaParaConectar(req.params.id);
   if (falha) return falha;
-  const r = await perguntarAUazapi(linha, '/instance/status');
+  const r = await pedirAUazapi(linha, '/instance/status');
   if (r.falha) return r.falha;
-  return respostaDaConexao(linha, r.conexao);
+  // A FOTO VAI JUNTO (31/12): a tela da conexão é também a da foto de cada
+  // número, e quem acabou de ler o QR Code já vê o rosto dele.
+  const foto = await fotoDaConexao(linha.id, r.corpo);
+  return respostaDaConexao(linha, { ...lerConexaoDaUazapi(r.corpo), ...(foto ? { foto } : {}) });
 }));
 
 app.options('/linha/:id/conectar', (req, res) => { liberarCors(res); res.sendStatus(204); });
@@ -9586,6 +9589,210 @@ app.post('/linha/:id/conectar', soAdmin(async (req) => {
   }
   console.log(`conexão: ${linha.nome} pediu para conectar (${telefone ? 'código' : 'QR Code'}); estado ${conexao.estado}`);
   return respostaDaConexao(linha, conexao);
+}));
+
+
+// ============================================================
+//  A FOTO DE CADA NÚMERO — a do WhatsApp, ou a enviada pelo Zorvin (31/12)
+//
+//  Pedido do Rodrigo: "A foto do contato, por padrão deve vir com a imagem de
+//  perfil que já existe no WhatsApp, e nas configurações precisa ter a opção
+//  de fazer upload de uma nova, para ser usada apenas no sistema."
+//
+//  A CÓPIA É NOSSA. O endereço que o WhatsApp dá para uma foto de perfil VENCE
+//  em uns dez dias (medido nos contatos: o `oe=` do endereço). Guardado cru, o
+//  rosto sumiria da barra sozinho. A ponte baixa a foto e a guarda no balde
+//  `avatares`, com um nome por foto.
+//
+//  A FOTO ENVIADA NUNCA É PISADA. Quem diz de onde veio a foto é a comparação
+//  entre as duas colunas (script 102): `foto_url` vazia ou igual a
+//  `foto_do_whatsapp` é a do WhatsApp; qualquer outra, alguém escolheu. E a
+//  gravação confere de novo NO BANCO (`gravarSeAindaFor`): a foto enviada no
+//  meio da rodada também não é pisada.
+//
+//  A FOTO ENVIADA NÃO VAI AO WHATSAPP: nenhuma rota de perfil da Uazapi é
+//  chamada aqui.
+//
+//  O NÚMERO SEM FOTO, ou que ainda não leu o QR Code, continua com a inicial.
+//  E a foto tirada do WhatsApp não apaga a última que se tinha: a resposta sem
+//  foto é igual à da Uazapi que ainda não carregou o perfil.
+// ============================================================
+const FOTO_DO_NUMERO_MS = Number(process.env.FOTO_DO_NUMERO_MS) || 60 * 60 * 1000;
+const FOTO_DO_NUMERO_PRIMEIRA_MS = Number(process.env.FOTO_DO_NUMERO_PRIMEIRA_MS) || 45 * 1000;
+const FOTO_DO_NUMERO_TETO = 5 * 1024 * 1024;
+const COLUNAS_DA_FOTO = 'id, nome, numero, token, servidor, ativo, foto_url, foto_do_whatsapp';
+let avisouQueFaltaO102 = false;
+
+/** O tipo da imagem pelos BYTES: o nome e o cabeçalho dizem o que quiserem. */
+function tipoDaImagem(b) {
+  if (!b || b.length < 12) return null;
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { ext: 'png', mime: 'image/png' };
+  if (b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+  return null;
+}
+
+const fotoEnviada = (l) => Boolean(l.foto_url) && l.foto_url !== l.foto_do_whatsapp;
+
+/** O que a tela precisa saber da foto deste número. */
+function fotoParaATela(l) {
+  return { foto_url: l.foto_url || null, enviada: fotoEnviada(l), tem_do_whatsapp: Boolean(l.foto_do_whatsapp) };
+}
+
+async function guardarFotoDoNumero(caminho, bytes, mime) {
+  const { error } = await supabase.storage.from('avatares')
+    .upload(caminho, bytes, { contentType: mime, upsert: true, ...CACHE_DA_MIDIA });
+  if (error) throw new Error(`o depósito recusou: ${error.message}`);
+  return supabase.storage.from('avatares').getPublicUrl(caminho).data.publicUrl;
+}
+
+/** Grava só se a `foto_url` ainda for a que se leu. Devolve se gravou. */
+async function gravarSeAindaFor(linha, campos) {
+  let p = supabase.from('advogados').update(campos).eq('id', linha.id);
+  p = linha.foto_url === null || linha.foto_url === undefined ? p.is('foto_url', null) : p.eq('foto_url', linha.foto_url);
+  const { data, error } = await p.select('id');
+  if (error) throw error;
+  return Boolean(data && data.length);
+}
+
+/** Traz a foto do WhatsApp deste número, se ela mudou. `status` é a resposta
+ *  do `/instance/status`, quando quem chama já a tem. Devolve a linha como
+ *  ficou. */
+async function atualizarFotoDoNumero(linha, status = null) {
+  let corpo = status;
+  if (!corpo) {
+    const r = await pedirAUazapi(linha, '/instance/status');
+    if (r.falha) return linha;
+    corpo = r.corpo;
+  }
+  const conexao = lerConexaoDaUazapi(corpo);
+  if (conexao.estado !== 'conectado') return linha;
+  const inst = (corpo && corpo.instance) || {};
+  const servidor = String(linha.servidor).trim().replace(/\/+$/, '');
+  // O NÚMERO QUE ESTÁ CONECTADO, e não o do cadastro: é dele a foto. Sem o
+  // `:12` do aparelho, que viraria dígito do telefone.
+  const jid = String(inst.owner || (corpo && corpo.status && corpo.status.jid) || '').split('@')[0].split(':')[0];
+  const numero = jid.replace(/\D/g, '') || String(linha.numero || '').replace(/\D/g, '');
+  let { url } = numero ? await buscarFotoNaUazapi(servidor, linha.token, numero) : { url: null };
+  // A DO PRÓPRIO PERFIL pode ser a miniatura, e por isso só serve quando ainda
+  // não há nenhuma: alternando entre as duas, a foto trocaria de hora em hora.
+  if (!url && !linha.foto_do_whatsapp && /^https?:\/\//.test(String(inst.profilePicUrl || ''))) url = inst.profilePicUrl;
+  if (!url) return linha;
+
+  // O ENDEREÇO SEM A ASSINATURA é que diz se a foto é a mesma: a assinatura
+  // muda a cada pergunta.
+  const marca = crypto.createHash('sha256').update(url.split('?')[0]).digest('hex').slice(0, 16);
+  let nossa = linha.foto_do_whatsapp;
+  if (!nossa || !nossa.includes(`/whatsapp-${marca}.`)) {
+    const resp = await fetchComTimeout(url, {}, 15000);
+    if (!resp.ok) throw new Error(`o WhatsApp respondeu ${resp.status} ao pedir a foto`);
+    const bytes = await lerComTeto(resp, FOTO_DO_NUMERO_TETO);
+    const tipo = tipoDaImagem(bytes);
+    if (!tipo) throw new Error('o que veio não é uma imagem');
+    nossa = await guardarFotoDoNumero(`numeros/${linha.id}/whatsapp-${marca}.${tipo.ext}`, bytes, tipo.mime);
+  }
+  const enviada = fotoEnviada(linha);
+  if (nossa === linha.foto_do_whatsapp && (enviada || linha.foto_url)) return linha;
+  const campos = { foto_do_whatsapp: nossa, ...(enviada ? {} : { foto_url: nossa }) };
+  if (!(await gravarSeAindaFor(linha, campos))) return linha;
+  console.log(`foto do número: ${linha.nome} ${enviada ? 'tem foto enviada, que continua; a do WhatsApp ficou guardada' : 'está com a do WhatsApp'}.`);
+  return { ...linha, ...campos };
+}
+
+let fotosRodando = false;
+async function atualizarAsFotosDosNumeros() {
+  if (fotosRodando) return;
+  fotosRodando = true;
+  try {
+    const { data, error } = await supabase.from('advogados').select(COLUNAS_DA_FOTO).eq('ativo', true);
+    if (error) {
+      if (!avisouQueFaltaO102) console.log(`foto do número: não consegui ler os telefones (falta o script 102?): ${error.message}`);
+      avisouQueFaltaO102 = true;
+      return;
+    }
+    // UM DE CADA VEZ: dezesseis perguntas juntas à Uazapi é pedir um 429.
+    for (const l of data || []) {
+      if (!l.token || !l.servidor) continue;
+      try { await atualizarFotoDoNumero(l); } catch (e) { console.log(`foto do número: ${l.nome}: ${e.message}`); }
+    }
+  } finally { fotosRodando = false; }
+}
+setTimeout(() => { atualizarAsFotosDosNumeros().catch(() => {}); }, FOTO_DO_NUMERO_PRIMEIRA_MS).unref();
+setInterval(() => { atualizarAsFotosDosNumeros().catch(() => {}); }, FOTO_DO_NUMERO_MS).unref();
+
+/** A linha com as colunas da foto, ou a frase do que falta. */
+async function linhaDaFoto(id) {
+  const { data, error } = await supabase.from('advogados').select(COLUNAS_DA_FOTO).eq('id', id).maybeSingle();
+  if (error && ['42703', 'PGRST204'].includes(String(error.code))) {
+    return { falha: { status: 503, corpo: { ok: false, erro: 'Falta uma atualização do banco (102) para trocar a foto. Veja a aba Atualizações do banco.' } } };
+  }
+  if (error) throw error;
+  if (!data) return { falha: { status: 404, corpo: { ok: false, erro: 'Não achei este telefone.' } } };
+  return { linha: data };
+}
+
+/** A foto que vai junto da conexão. É enfeite: nada aqui derruba a resposta,
+ *  nem a segura mais que uns segundos (a busca continua por trás). E o mesmo
+ *  telefone não é perguntado de novo em menos de um minuto. */
+const fotoConferidaEm = new Map();
+async function fotoDaConexao(id, corpo) {
+  try {
+    const { linha } = await linhaDaFoto(id);
+    if (!linha) return null;
+    const conectado = lerConexaoDaUazapi(corpo).estado === 'conectado';
+    if (!conectado || Date.now() - (fotoConferidaEm.get(linha.id) || 0) < 60000) return fotoParaATela(linha);
+    guardarNoMapa(fotoConferidaEm, linha.id, Date.now(), 200);
+    let relogio;
+    const busca = atualizarFotoDoNumero(linha, corpo).catch((e) => {
+      console.log(`foto do número: ${linha.nome}: ${e.message}`);
+      return linha;
+    });
+    const demorou = new Promise((r) => { relogio = setTimeout(() => r(linha), 8000); });
+    const depois = await Promise.race([busca, demorou]);
+    clearTimeout(relogio);
+    return fotoParaATela(depois);
+  } catch (_) { return null; }
+}
+
+/** O tropeço dito aqui: a frase geral das rotas culparia o Vantoro. */
+function fotoNaoFoi(linha, e) {
+  console.error(`foto do número: ${linha.nome}: ${(e && e.message) || e}`);
+  return { status: 502, corpo: { ok: false, erro: 'Não consegui guardar a foto agora. Tente de novo em um minuto.' } };
+}
+
+app.options('/linha/:id/foto', (req, res) => { liberarCors(res); res.sendStatus(204); });
+app.post('/linha/:id/foto', soAdmin(async (req, usuario) => {
+  const { linha, falha } = await linhaDaFoto(req.params.id);
+  if (falha) return falha;
+  const ruim = (erro) => ({ status: 400, corpo: { ok: false, erro } });
+  const m = String((req.body && req.body.arquivo) || '').match(/^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=]+)$/i);
+  if (!m) return ruim('Escolha uma imagem.');
+  const bytes = Buffer.from(m[1], 'base64');
+  if (bytes.length > FOTO_DO_NUMERO_TETO) return ruim('A foto passa de 5 MB. Escolha uma menor.');
+  const tipo = tipoDaImagem(bytes);
+  if (!tipo) return ruim('Este arquivo não é uma foto que o Zorvin saiba mostrar. Use JPG, PNG ou WebP.');
+  let url;
+  try {
+    url = await guardarFotoDoNumero(
+      `numeros/${linha.id}/enviada-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${tipo.ext}`, bytes, tipo.mime);
+    const { error } = await supabase.from('advogados').update({ foto_url: url }).eq('id', linha.id);
+    if (error) throw error;
+  } catch (e) { return fotoNaoFoi(linha, e); }
+  console.log(`foto do número: ${linha.nome}, enviada por ${usuario.id}.`);
+  return { status: 200, corpo: { ok: true, foto: fotoParaATela({ ...linha, foto_url: url }) } };
+}));
+
+// VOLTAR À DO WHATSAPP. Sem nenhuma guardada, pergunta na hora; e o número que
+// não tem foto no WhatsApp volta à inicial.
+app.delete('/linha/:id/foto', soAdmin(async (req, usuario) => {
+  const { linha, falha } = await linhaDaFoto(req.params.id);
+  if (falha) return falha;
+  const { error } = await supabase.from('advogados').update({ foto_url: linha.foto_do_whatsapp || null }).eq('id', linha.id);
+  if (error) return fotoNaoFoi(linha, error);
+  let depois = { ...linha, foto_url: linha.foto_do_whatsapp || null };
+  if (linha.token && linha.servidor) depois = await atualizarFotoDoNumero(depois).catch(() => depois);
+  console.log(`foto do número: ${linha.nome} voltou à do WhatsApp, por ${usuario.id}.`);
+  return { status: 200, corpo: { ok: true, foto: fotoParaATela(depois) } };
 }));
 
 

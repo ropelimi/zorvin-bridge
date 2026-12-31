@@ -98,6 +98,9 @@ async function subirTudo(env = {}, { tabelas = {}, vantoro = null, quebrar, semC
            // chave do Groq para o CLIQUE (seção 56), a rodada pegaria sozinha
            // os áudios da cena e a conta de idas ao Groq mudaria de assunto. A
            // seção 84, que é a dela, encurta.
+           // A FOTO DE CADA NÚMERO, pelo mesmo motivo: a rodada pergunta à Uazapi
+           // por todo telefone. A seção 187, que é a dela, encurta.
+           FOTO_DO_NUMERO_PRIMEIRA_MS: "3600000",
            TRANSCRICAO_PRIMEIRA_MS: "3600000",
            TRANSCRICAO_INTERVALO_MS: "3600000",
            // A IA QUE MOVE O FUNIL, pelo mesmo motivo: numa prova que liga a
@@ -36200,6 +36203,192 @@ console.log("\n185. O status do WhatsApp");
       ok("185r com STATUS=desligado, a ponte diz que não tem e recusa", e.corpo.ligado === false && r.status === 404, JSON.stringify([e, r]));
     } finally { await t.parar(); }
   } finally { uaz.close(); }
+}
+
+// ============================================================
+// 187. A FOTO DE CADA NÚMERO: a do WhatsApp, ou a enviada (102, 31/12)
+//    Pedido do Rodrigo: por padrão, a foto que já existe no WhatsApp; nas
+//    configurações, o envio de outra, usada só no sistema; e as que o
+//    escritório já enviou ficam como estão. O que se guarda:
+//    - a do WhatsApp é COPIADA para o depósito (o endereço dela vence);
+//    - a foto enviada nunca é pisada, nem a enviada no meio da rodada;
+//    - a foto que não mudou não é baixada de novo;
+//    - o número desconectado, o sem chave e o sem foto ficam como estavam;
+//    - enviar não chama rota de perfil nenhuma da Uazapi;
+//    - só quem administra envia e tira.
+// ============================================================
+console.log("\n187. A foto de cada número");
+{
+  const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(400, 7)]);
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300, 1)]);
+  const pedidos = [];
+  let assinatura = 0;
+  // Cada telefone (pelo token): conectado?, a foto cheia, a do perfil.
+  const cena = {};
+  const uaz = http.createServer(async (req, res) => {
+    let corpo = ""; for await (const p of req) corpo += p;
+    let json = null; try { json = JSON.parse(corpo); } catch (_) { /* nulo */ }
+    const u = new URL(req.url, "http://x");
+    pedidos.push({ caminho: u.pathname, token: req.headers.token, corpo: json });
+    const responder = (o, st = 200) => { res.writeHead(st, { "Content-Type": "application/json" }); res.end(JSON.stringify(o)); };
+    const c = cena[req.headers.token] || {};
+    const end = (n) => (n ? `${BASE()}/foto/${n}?oh=${++assinatura}&oe=6A4F` : undefined);
+    if (u.pathname.startsWith("/foto/")) {
+      if (u.pathname.includes("naoeimagem")) { res.writeHead(200, { "Content-Type": "image/jpeg" }); return res.end("<html>nada aqui</html>"); }
+      res.writeHead(200, { "Content-Type": "image/jpeg" }); return res.end(JPG);
+    }
+    if (u.pathname === "/instance/status") {
+      return responder({ instance: { status: c.conectado ? "connected" : "disconnected", owner: c.conectado ? c.dono : undefined, profilePicUrl: end(c.perfil) },
+        status: { connected: Boolean(c.conectado), loggedIn: Boolean(c.conectado), jid: c.conectado ? `${c.dono}:12@s.whatsapp.net` : null } });
+    }
+    if (u.pathname === "/chat/details") {
+      if (c.demora) await espera(c.demora);
+      return responder({ name: "x", image: end(c.cheia), imagePreview: end(c.cheia && `mini-${c.cheia}`) });
+    }
+    responder({}, 404);
+  });
+  await new Promise((r) => uaz.listen(0, "127.0.0.1", r));
+  const BASE = () => `http://127.0.0.1:${uaz.address().port}`;
+  const linha = (id, extra = {}) => ({ ...TELEFONE, id, nome: `Linha ${id}`, numero: "5567900000099", token: `tok-${id}`, servidor: BASE(), ativo: true, foto_url: null, foto_do_whatsapp: null, ...extra });
+  const DO_ESCRITORIO = "https://escritorio.mentira/avatares/sac.png";
+  cena["tok-nova"] = { conectado: true, dono: "5567900000001", cheia: "a.jpg", perfil: "p.jpg" };
+  cena["tok-esc"] = { conectado: true, dono: "5567900000002", cheia: "b.jpg" };
+  cena["tok-qr"] = { conectado: false, cheia: "c.jpg" };
+  cena["tok-semfoto"] = { conectado: true, dono: "5567900000004" };
+  cena["tok-perfil"] = { conectado: true, dono: "5567900000005", perfil: "soperfil.jpg" };
+  cena["tok-ruim"] = { conectado: true, dono: "5567900000006", cheia: "naoeimagem.jpg" };
+  const tabelas = (admin = true) => ({
+    advogados: [linha("nova"), linha("esc", { foto_url: DO_ESCRITORIO }), linha("qr"), linha("semfoto"), linha("perfil"), linha("ruim"),
+                linha("semchave", { token: null, servidor: null })],
+    usuarios: [{ id: "u1", admin, ativo: true, nome: "Rodrigo" }],
+  });
+  const chamar = (t, metodo, caminho, corpo) => fetch(`http://127.0.0.1:${t.porta}${caminho}`, { method: metodo,
+    headers: { Authorization: "Bearer jwt-bom", "Content-Type": "application/json" }, body: corpo ? JSON.stringify(corpo) : undefined })
+    .then(async (r) => ({ status: r.status, corpo: await r.json().catch(() => null) })).catch((e) => ({ status: 0, corpo: { erro: e.message } }));
+  const de = (t, id) => t.sb.dados.advogados.find((x) => x.id === id);
+  const baixadas = () => pedidos.filter((p) => p.caminho.startsWith("/foto/")).map((p) => p.caminho);
+  const FOTO = `data:image/png;base64,${PNG.toString("base64")}`;
+  try {
+    // ---- a rodada, sem ninguém clicar ----
+    let t = await subirTudo({ FOTO_DO_NUMERO_PRIMEIRA_MS: "300", FOTO_DO_NUMERO_MS: "1500" }, { tabelas: tabelas() });
+    try {
+      for (let i = 0; i < 60 && !de(t, "perfil").foto_url; i++) await espera(100);
+      await espera(300);
+      const nova = de(t, "nova");
+      ok("187a o número sem foto ganha a do WhatsApp", /\/avatares\/numeros\/nova\/whatsapp-[0-9a-f]{16}\.jpg$/.test(nova.foto_url || "") && nova.foto_do_whatsapp === nova.foto_url, JSON.stringify(nova));
+      ok("…copiada para o depósito, e não o endereço que vence", ![...Object.values(nova)].some((v) => /oe=|\/foto\//.test(String(v))) && [...t.sb.arquivos.keys()].some((k) => k.startsWith("avatares/numeros/nova/")), JSON.stringify([...t.sb.arquivos.keys()]));
+      ok("…a cheia, e não a miniatura nem a do perfil", baixadas().includes("/foto/a.jpg") && !baixadas().some((c) => /mini|\/p\.jpg/.test(c)), baixadas().join());
+      const det = pedidos.find((p) => p.caminho === "/chat/details" && p.token === "tok-nova");
+      ok("…pedida pelo número que está conectado, sem o número do aparelho", det && det.corpo.number === "5567900000001", JSON.stringify(det));
+      ok("187b a foto enviada fica como estava", de(t, "esc").foto_url === DO_ESCRITORIO, JSON.stringify(de(t, "esc")));
+      ok("…e a do WhatsApp fica guardada à parte", /whatsapp-/.test(de(t, "esc").foto_do_whatsapp || ""));
+      ok("187c o número que não leu o QR Code continua sem foto", !de(t, "qr").foto_url && !pedidos.some((p) => p.caminho === "/chat/details" && p.token === "tok-qr"));
+      ok("…e o sem foto no WhatsApp, e o sem chave, também", !de(t, "semfoto").foto_url && !de(t, "semchave").foto_url);
+      ok("187d sem a foto cheia, serve a do perfil", /whatsapp-/.test(de(t, "perfil").foto_url || ""), JSON.stringify(de(t, "perfil")));
+      ok("187e o que não é imagem não vira foto, e não para os outros", !de(t, "ruim").foto_url && /não é uma imagem/.test(t.registro.join("")));
+      await espera(1800);
+      ok("187f a foto que não mudou não é baixada de novo", baixadas().filter((c) => c === "/foto/a.jpg").length === 1, baixadas().join());
+      const antes = de(t, "nova").foto_url;
+      cena["tok-nova"].cheia = "a2.jpg";
+      for (let i = 0; i < 40 && de(t, "nova").foto_url === antes; i++) await espera(100);
+      ok("187g trocada no celular, troca no Zorvin", de(t, "nova").foto_url !== antes && baixadas().includes("/foto/a2.jpg"), de(t, "nova").foto_url);
+      ok("…e o log não leva o endereço da foto nem a chave", !/tok-nova|oe=6A4F/.test(t.registro.join("")), t.registro.join("").slice(-300));
+    } finally { await t.parar(); }
+
+    // ---- pela tela ----
+    pedidos.length = 0;
+    t = await subirTudo({}, { tabelas: tabelas() });
+    try {
+      let r = await chamar(t, "GET", "/linha/nova/conexao");
+      ok("187h a tela da conexão já traz a foto", r.corpo.estado === "conectado" && r.corpo.foto && /whatsapp-/.test(r.corpo.foto.foto_url) && r.corpo.foto.enviada === false, JSON.stringify(r.corpo));
+      r = await chamar(t, "GET", "/linha/esc/conexao");
+      ok("…e diz qual foi enviada", r.corpo.foto && r.corpo.foto.enviada === true && r.corpo.foto.foto_url === DO_ESCRITORIO && r.corpo.foto.tem_do_whatsapp === true, JSON.stringify(r.corpo));
+      const quantas = pedidos.filter((p) => p.caminho === "/chat/details").length;
+      await chamar(t, "GET", "/linha/nova/conexao");
+      ok("…e não pergunta de novo no mesmo minuto", pedidos.filter((p) => p.caminho === "/chat/details").length === quantas);
+
+      pedidos.length = 0;
+      r = await chamar(t, "POST", "/linha/nova/foto", { arquivo: FOTO });
+      const env = de(t, "nova").foto_url;
+      ok("187i a foto enviada vale", r.status === 200 && r.corpo.foto.enviada === true && /\/avatares\/numeros\/nova\/enviada-.*\.png$/.test(env || "") && r.corpo.foto.foto_url === env, JSON.stringify(r));
+      ok("…só no Zorvin: nada foi à Uazapi", pedidos.length === 0, JSON.stringify(pedidos));
+      r = await chamar(t, "DELETE", "/linha/nova/foto");
+      ok("187j tirada, volta a do WhatsApp", r.status === 200 && r.corpo.foto.enviada === false && de(t, "nova").foto_url === de(t, "nova").foto_do_whatsapp && /whatsapp-/.test(de(t, "nova").foto_url), JSON.stringify(r));
+      r = await chamar(t, "POST", "/linha/semchave/foto", { arquivo: FOTO });
+      const s = await chamar(t, "DELETE", "/linha/semchave/foto");
+      ok("187k o telefone sem a chave também aceita, e volta à inicial", r.status === 200 && s.status === 200 && s.corpo.foto.foto_url === null, JSON.stringify([r, s]));
+
+      for (const [nome, arquivo] of [["o vazio", ""], ["o texto", "oi"], ["o que se diz imagem e não é", `data:image/png;base64,${Buffer.from("<script>oi</script>").toString("base64")}`],
+        ["o desenho com código (SVG)", `data:image/svg+xml;base64,${Buffer.from("<svg onload='x'></svg>").toString("base64")}`], ["a de mais de 5 MB", `data:image/png;base64,${Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]).toString("base64")}`]]) {
+        const antes = de(t, "nova").foto_url;
+        r = await chamar(t, "POST", "/linha/nova/foto", { arquivo });
+        ok(`187l ${nome} é recusado, e a foto fica`, r.status === 400 && r.corpo.erro && de(t, "nova").foto_url === antes, JSON.stringify(r).slice(0, 200));
+      }
+      r = await chamar(t, "POST", "/linha/nao-existe/foto", { arquivo: FOTO });
+      ok("…e o telefone que não existe é dito", r.status === 404, JSON.stringify(r));
+    } finally { await t.parar(); }
+
+    // ---- a foto enviada no meio da busca não é pisada ----
+    cena["tok-nova"].demora = 1500;
+    t = await subirTudo({}, { tabelas: tabelas() });
+    try {
+      const busca = chamar(t, "GET", "/linha/nova/conexao");
+      await espera(500);
+      await chamar(t, "POST", "/linha/nova/foto", { arquivo: FOTO });
+      await busca; await espera(300);
+      ok("187m a foto enviada no meio da busca do WhatsApp não é pisada", /enviada-/.test(de(t, "nova").foto_url || ""), JSON.stringify(de(t, "nova")));
+    } finally { await t.parar(); }
+    cena["tok-nova"].demora = 0;
+
+    // ---- quem não administra ----
+    t = await subirTudo({}, { tabelas: tabelas(false) });
+    try {
+      const a = await chamar(t, "POST", "/linha/nova/foto", { arquivo: FOTO }), b = await chamar(t, "DELETE", "/linha/esc/foto");
+      ok("187n quem não administra não envia nem tira", a.status === 403 && b.status === 403 && !de(t, "nova").foto_url && de(t, "esc").foto_url === DO_ESCRITORIO, JSON.stringify([a, b]));
+    } finally { await t.parar(); }
+
+    // ---- sem o script 102 ----
+    t = await subirTudo({ FOTO_DO_NUMERO_PRIMEIRA_MS: "200", FOTO_DO_NUMERO_MS: "400" }, { tabelas: tabelas(), semColunas: { advogados: ["foto_do_whatsapp"] } });
+    try {
+      await espera(1300);
+      const r = await chamar(t, "GET", "/linha/nova/conexao"), p = await chamar(t, "POST", "/linha/nova/foto", { arquivo: FOTO });
+      ok("187o sem o script, a conexão responde como antes, e o envio diz o que falta", r.status === 200 && r.corpo.estado === "conectado" && !r.corpo.foto && p.status === 503 && /102/.test(p.corpo.erro), JSON.stringify([r, p]));
+      ok("…e o log avisa uma vez só", (t.registro.join("").match(/falta o script 102/g) || []).length === 1, t.registro.join("").slice(-400));
+    } finally { await t.parar(); }
+  } finally { uaz.close(); }
+
+  // ---- o script, num Postgres de verdade ----
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 102 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (187p pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg"); const fs = await import("node:fs");
+    const S102 = fs.readFileSync(new URL("../sql/automaticos/102-a-foto-do-numero.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const nome = `prova_${crypto.randomBytes(5).toString("hex")}`; let c = null;
+    try {
+      await raiz.query(`create database ${nome}`);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      c = new pg.Client({ connectionString: u.toString(), ssl: false }); await c.connect();
+      const rodar = async () => { const x = await c.query(S102); return Object.fromEntries((Array.isArray(x) ? x[x.length - 1] : x).rows.map((l) => [l.item, l.resposta])); };
+      const vazio = await rodar();
+      ok("187p num banco limpo, não faz nada", vazio["sem as tabelas do Zorvin"] === "nada a fazer aqui", JSON.stringify(vazio));
+      await c.query("create table advogados (id int primary key, nome text, foto_url text); insert into advogados values (1, 'SAC', 'https://x/sac.png'), (2, 'Sem foto', null), (3, 'Vazia', '')");
+      const conf = await rodar();
+      const fotos = async () => JSON.stringify((await c.query("select id, foto_url, foto_do_whatsapp w from advogados order by id")).rows);
+      const depois = await fotos();
+      ok("187q a coluna nasce, e nenhuma foto muda", conf["a coluna da foto do WhatsApp"] === "sim" && conf["telefones com foto escolhida, que continua"] === "1"
+         && depois === JSON.stringify([{ id: 1, foto_url: "https://x/sac.png", w: null }, { id: 2, foto_url: null, w: null }, { id: 3, foto_url: "", w: null }]), JSON.stringify({ conf, depois }));
+      await rodar();
+      ok("…e rodar de novo não muda nada", (await fotos()) === depois);
+    } finally {
+      if (c) await c.end().catch(() => {});
+      await raiz.query(`drop database if exists ${nome} with (force)`).catch(() => {});
+      await raiz.end();
+    }
+  }
 }
 
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
