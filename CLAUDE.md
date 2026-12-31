@@ -310,6 +310,26 @@ conversas, ou os dois. O grupo assinava **sempre**, em qualquer cliente.
 
 Prova: seção 184.
 
+## Finalizar sem assunto, onde se escolhe (script 101, 31/12)
+
+Pedido do Rodrigo: *"Apenas para o cliente Ropelimi, ao finalizar uma conversa,
+não precisa ter o assunto tratado, não precisa de um motivo, apenas finalizar e
+reabrir."*
+
+| peça | o quê |
+|---|---|
+| `zorvin_palavras.finalizar_pede_assunto` | nasce **verdadeira** em todo cliente. Falsa, o painel finaliza e reabre no clique, sem janela. Só a Ropelimi a tem desligada |
+| `zorvin_tratamentos.assunto_id` | aceita nulo: a finalização sem assunto |
+| `zorvin_tratamento_sem_assunto` (gatilho) | onde a chave está ligada, o registro sem assunto continua recusado (23502) |
+
+- **O registro continua existindo**: é ele que finaliza (028) e é dele que saem
+  os relatórios. A finalização sem assunto conta em tudo e fica fora do "por
+  assunto" — nenhum assunto é inventado para preencher a coluna.
+- Desligar é pelo conector: `update zorvin_palavras set finalizar_pede_assunto =
+  false where true;`. Rodar o script de novo não religa.
+
+Prova: seção 186 (o banco inteiro de um cliente, num Postgres de verdade).
+
 ## A fila restrita: o núcleo da UNG (script 094, 10/12)
 
 Pedido do Caio (UNG), repassado pelo Rodrigo com um áudio: os clientes
