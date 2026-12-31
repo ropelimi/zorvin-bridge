@@ -30,8 +30,17 @@ cria:
   - os assuntos do Finalizar;
   - os feriados nacionais até 2028.
 
-**Já vem desligado tudo o que é do jeito do escritório:**
+**Já vem ligado, com as duas chaves do passo 2 (pedido do Rodrigo, 30/12):**
 
+- a transcrição dos áudios, sozinha, assim que chegam;
+- o Quazar que ajuda quem atende: **Sugerir resposta** e **Melhorar o texto**
+  (e, com eles, "Pedir uma mudança" e o resumo da conversa). Nada disso vai ao
+  cliente sem alguém da equipe ler e enviar.
+
+**Já vem desligado tudo o que é do jeito do escritório, e o que não se vende:**
+
+- as ligações: o telefone da conversa, a tela de teste e os relatórios
+  (`VITE_LIGACOES=desligado`, no passo 3);
 - o Vantoro;
 - o jeito de advocacia nas regras do Quazar (script 083);
 - a faxina do Quazar (script 084);
@@ -43,16 +52,40 @@ Não há tabela para criar nem SQL para colar.
 
 ## Antes de começar
 
-Uma lista do que o cliente precisa ter, cada coisa numa conta DELE:
+Uma lista do que o cliente precisa ter, cada coisa numa conta DELE (menos as duas
+chaves de inteligência artificial, que saem das contas do Rodrigo; ver abaixo):
 
 | o quê | onde | para quê |
 |---|---|---|
 | uma conta na Supabase | supabase.com | o banco e o login |
 | uma conta na Render | render.com | a ponte e o painel |
 | uma instância da Uazapi por telefone de WhatsApp | o servidor da Uazapi | ligar cada WhatsApp ao Zorvin |
-| (opcional) uma chave da Anthropic | console.anthropic.com | o Quazar |
-| (opcional) uma chave do Groq | console.groq.com | transcrever os áudios |
+| uma chave da Anthropic, só deste cliente | platform.claude.com | o Quazar (sugerir resposta e melhorar o texto) |
+| uma chave do Groq, só deste cliente | console.groq.com | transcrever os áudios |
 | (opcional) uma chave da ElevenLabs | elevenlabs.io | a voz do Quazar |
+
+### As duas chaves de inteligência artificial
+
+As contas da Anthropic e do Groq são **do Rodrigo** (decidido por ele em 30/12),
+com **uma chave por cliente**. Nunca a mesma chave em dois clientes: assim se vê quanto cada um
+gasta, e a chave de um que saia é apagada sem parar os outros.
+
+- **Anthropic:** um *workspace* com o nome do cliente (Settings → Workspaces), a
+  chave criada dentro dele, e um **limite de gasto por mês** nesse workspace. O
+  crédito da conta é um só para todos: sem crédito, o Quazar para em todos.
+- **Groq:** um *project* com o nome do cliente, e a chave criada dentro dele. O
+  limite de uso e o teto de gasto do Groq são **da conta inteira**, e não de cada
+  projeto: ao acrescentar cliente, confira o uso em Settings → Limits.
+
+**Quanto custa por cliente**, medido no uso de verdade de dezembro/2026, com o
+Haiku 5.5: de US$ 1 por mês (um telefone, a UNG) a US$ 6 por mês (dezesseis
+telefones, o escritório), as duas chaves somadas. A transcrição é a menor parte:
+US$ 0,04 por hora de áudio, com 10 segundos no mínimo por áudio.
+
+**Para onde vão os dados, e o cliente precisa saber:** o áudio vai ao Groq e o
+texto das conversas vai à Anthropic, os dois nos Estados Unidos. Diga isso no
+contrato. No Groq, ligue **Zero Data Retention** em Settings → Data Controls: sem
+isso, ele pode guardar um áudio por até 30 dias para investigar falha ou abuso.
 
 **A Render é sempre no plano gratuito (Free), e numa conta só deste cliente.**
 O plano gratuito dá 750 horas de máquina por mês para a conta inteira, somadas
@@ -69,6 +102,10 @@ conta até o mês seguinte. O plano pago não é usado.
 2. **Authentication → Sign In / Providers → Email**: desligue **Confirm
    email**. O Zorvin não manda e-mail de confirmação, e com isso ligado
    ninguém entraria.
+   Na mesma tela, desligue também **Allow new users to sign up**, salve e
+   recarregue para conferir. Ligado, qualquer pessoa criaria uma conta neste
+   Zorvin, e a primeira conta do banco nasce administradora. O cadastro da equipe
+   pelo painel não depende disso.
 3. Deixe aberta a página **Connect** (botão no alto do projeto) e
    **Project Settings → API**. Os valores do passo 2 saem dali.
 
@@ -97,6 +134,8 @@ Não rode nenhum SQL. O banco fica vazio até a ponte subir.
 | `SCRIPTS_AUTOMATICOS` | `aplicar` |
 | `INSTALAR_DO_ZERO` | `sim` |
 | `IMPORT_TOKEN` | uma senha forte inventada na hora (protege as portas de manutenção) |
+| `GROQ_API_KEY` | a chave do Groq deste cliente: liga a transcrição dos áudios |
+| `ANTHROPIC_API_KEY` | a chave da Anthropic deste cliente: liga o Sugerir resposta e o Melhorar o texto |
 
 Salve. A primeira subida leva alguns minutos e monta o banco.
 
@@ -104,6 +143,10 @@ Salve. A primeira subida leva alguns minutos e monta o banco.
 dos scripts. Abrindo o endereço da ponte (`https://<nome>.onrender.com`), a
 página diz `Zorvin bridge online`. Copie esse endereço: ele vai no passo 3 e no
 passo 5.
+
+**E as duas chaves:** `https://<nome>.onrender.com/copiloto/estado` tem de dizer
+`"ligado":true` (a da Anthropic) e `"ouvir":true` (a do Groq). Isso diz que a chave
+está lá, e não que ela vale: quem prova é o teste do fim do passo 5.
 
 **Depois de a primeira subida dar certo**, `INSTALAR_DO_ZERO` pode sair (num
 banco que já tem o Zorvin ela não faz nada, e o log diz isso).
@@ -150,6 +193,7 @@ começar").
 | `VITE_SUPABASE_ANON_KEY` | Project Settings → API → a chave **anon** (pública) |
 | `VITE_BRIDGE_URL` | o endereço da ponte, sem barra no fim |
 | `VITE_VANTORO` | `desligado` (o cliente não tem Vantoro) |
+| `VITE_LIGACOES` | `desligado` (as ligações não são vendidas: sem ela, o telefone aparece) |
 
 Na ponte, acrescente `PAINEL_ORIGEM` com o endereço do painel
 (`https://<nome>.onrender.com`, sem barra no fim). É opcional: sem ela a ponte
@@ -195,13 +239,21 @@ coluna `token`).
 Os departamentos se criam pelo painel (Departamentos e acessos), e cada
 telefone é posto no seu departamento ali mesmo.
 
+**O teste do que já vem ligado**, com um celular da casa escrevendo para a linha:
+
+1. mande um áudio curto: em menos de um minuto o texto aparece embaixo dele;
+2. mande uma pergunta e clique em **Sugerir resposta**: o texto vem na caixa, e
+   só sai se alguém enviar;
+3. escreva uma frase e clique em **Melhorar o texto**;
+4. não responda por alguns minutos: **nada** pode sair sozinho;
+5. abra uma conversa: não há telefone de ligar no alto.
+
 ## Passo 6 — o que se liga depois, se o cliente quiser
 
 | o quê | como |
 |---|---|
 | o nome da empresa, com que o Quazar se apresenta à noite | `update zorvin_copiloto set nome_do_escritorio = '…' where true;` pelo conector |
-| o Quazar (sugerir, melhorar, resumir) | `ANTHROPIC_API_KEY` na ponte |
-| transcrever os áudios | `GROQ_API_KEY` na ponte |
+| as ligações, se um dia forem vendidas | tirar `VITE_LIGACOES` do painel e publicá-lo de novo |
 | a voz do Quazar | `ELEVENLABS_API_KEY` na ponte, e a voz escolhida em Departamentos e acessos → Quazar |
 | o manual do Quazar, do jeito da empresa | Departamentos e acessos → Quazar |
 | a resposta fora do horário e o Quazar à noite | Departamentos e acessos → Fora do horário, por departamento |
@@ -253,7 +305,19 @@ primeiros dias, 10 a 15 por hora é mais seguro.
     e as de número maior rodaram por cima, na mesma subida;
   - `select ramo, faxina from zorvin_copiloto;` tem de dizer `geral` e
     `false`;
-  - `select singular from zorvin_palavras;` tem de dizer `telefone`.
+  - `select singular from zorvin_palavras;` tem de dizer `telefone`;
+  - **nenhuma resposta automática ligada**, antes de pôr a chave da Anthropic e
+    depois dela. Tem de dar zero:
+
+    ```sql
+    select (select count(*) from zorvin_fora_do_horario where ligada or quazar <> 'desligado')
+         + (select count(*) from zorvin_quazar_de_dia where modo <> 'desligado')
+         + (select count(*) from zorvin_quazar_responde where ligado) as automaticas;
+    ```
+- **Com a chave da Anthropic, o Quazar também lê as conversas para aprender** (o
+  jeito da empresa, usado nas sugestões; script 050). Não escreve a ninguém, e
+  gasta centavos. Num cliente que não queira, `COPILOTO_APRENDER=desligado` na
+  ponte: as sugestões continuam.
 - **O telefone** (passo 5), pelo conector do cliente:
 
   ```sql

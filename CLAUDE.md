@@ -1861,6 +1861,17 @@ mês. A ponte do escritório é outro caso: ver "A ponte dorme à noite". Duas v
 guia diz: `VITE_BRIDGE_URL` no painel (sem ela, nada do painel fala com a
 ponte) e `PAINEL_ORIGEM` na ponte (opcional).
 
+**O que já vem ligado num cliente novo (30/12).** Pedido do Rodrigo: sem o botão
+de ligação (*"não é uma função que vamos comercializar"*), a transcrição já
+funcionando, o Quazar sem responder sozinho, e o "Sugerir resposta" e o
+"Melhorar o texto" funcionando. Nada mudou no `index.js`: a transcrição e o
+Quazar já nascem ligados quando a ponte tem `GROQ_API_KEY` e `ANTHROPIC_API_KEY`,
+e o guia passou a pedir as duas na instalação (eram opcionais); as respostas
+automáticas já nascem desligadas no banco, e o guia ganhou a conferência. O
+telefone some por uma variável do painel (`VITE_LIGACOES=desligado`), que o
+escritório e a UNG não têm. O guia também passou a mandar desligar o cadastro
+aberto da Supabase.
+
 **A marca NÃO muda, e é decisão do Rodrigo (03/12):** *"A marca sempre será
 Ropelimi Zorvin, porque é o nome do sistema. Assim como Quazar, que não deve
 mudar o nome."* Não proponha marca configurável: todo cliente usa o Ropelimi
