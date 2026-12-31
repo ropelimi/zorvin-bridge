@@ -36224,5 +36224,132 @@ console.log("\n185. O status do WhatsApp");
   } finally { uaz.close(); }
 }
 
+// ============================================================
+//  186. FINALIZAR SEM ASSUNTO, ONDE SE ESCOLHE (101), num Postgres de verdade
+//
+//  Na Ropelimi, finalizar é um clique. A seção monta o banco inteiro de um
+//  cliente (a instalação do zero e os scripts que vieram depois) e guarda:
+//    - a chave nasce ligada, e o registro sem assunto continua recusado (o
+//      escritório e a UNG);
+//    - desligada, o registro sem assunto entra e FINALIZA; o Reabrir abre um
+//      protocolo novo; o desfazer devolve o mesmo;
+//    - a finalização sem assunto conta no relatório, sem inventar um assunto;
+//    - quem entrou não chama o gatilho, e rodar de novo não religa a chave.
+// ============================================================
+console.log("\n186. Finalizar sem assunto, onde se escolhe (101)");
+{
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 101 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg"); const fs = await import("node:fs");
+    const PASTA = new URL("../sql/automaticos/", import.meta.url);
+    const INSTALACAO = fs.readFileSync(new URL("../sql/instalacao/000-o-zorvin-do-zero.sql", import.meta.url), "utf8");
+    const S101 = fs.readFileSync(new URL("101-finalizar-sem-assunto.sql", PASTA), "utf8");
+    const ate = Number(INSTALACAO.match(/inclui-ate: (\d+)/)[1]);
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+    await raiz.query(`create database ${nome}`);
+    const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+    const c = new pg.Client({ connectionString: u.toString(), ssl: false });
+    const conferencia = (x) => Object.fromEntries((Array.isArray(x) ? x[x.length - 1] : x).rows.map((l) => [l.item, l.resposta]));
+    const EU = "00000000-0000-0000-0000-0000000000a1";
+    /** Como o painel: no papel de quem entrou, e com o erro devolvido. */
+    const naTela = async (sql, args) => {
+      await c.query("begin");
+      try {
+        await c.query("select set_config('role', 'authenticated', true), set_config('request.jwt.claim.sub', $1, true)", [EU]);
+        const r = await c.query(sql, args); await c.query("commit"); return { linhas: r.rows };
+      } catch (e) { await c.query("rollback"); return { erro: e.code, frase: e.message }; }
+    };
+    try {
+      await c.connect();
+      ok("186a num banco limpo, não faz nada", conferencia(await c.query(S101))["sem as tabelas do Zorvin"] === "nada a fazer aqui");
+      await c.query(`
+        do $$ begin
+          if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+          if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+          if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role nologin bypassrls; end if;
+        end $$;
+        create schema extensions; create schema auth; create schema storage;
+        create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}',
+          raw_app_meta_data jsonb default '{}', created_at timestamptz default now(), banned_until timestamptz);
+        create function auth.uid() returns uuid language sql stable as $f$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $f$;
+        create function auth.role() returns text language sql stable as $f$ select nullif(current_setting('request.jwt.claim.role', true), '') $f$;
+        create function auth.jwt() returns jsonb language sql stable as $f$ select '{}'::jsonb $f$;
+        create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+        create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text, owner uuid, metadata jsonb);
+        alter table storage.objects enable row level security;
+        create publication supabase_realtime;
+        grant usage on schema public, extensions, auth, storage to anon, authenticated, service_role;
+        alter database ${nome} set search_path = public, extensions;`);
+      await c.query("begin"); await c.query(INSTALACAO); await c.query("commit");
+      await c.query("reset all; set search_path = public, extensions");
+      let conf = null;
+      for (const n of fs.readdirSync(PASTA).filter((x) => /^\d+-.*\.sql$/.test(x)).sort()) {
+        if (Number(n.slice(0, 3)) <= ate) continue;
+        const r = await c.query(fs.readFileSync(new URL(n, PASTA), "utf8"));
+        if (n.startsWith("101-")) conf = conferencia(r);
+      }
+      ok("186b no banco de um cliente, a chave nasce ligada", conf && conf["finalizar pede o assunto"] === "sim" && conf["o gatilho existe"] === "true", JSON.stringify(conf));
+
+      await c.query(`insert into auth.users (id, email) values ('${EU}', 'dona@empresa.com')`);
+      await c.query(`
+        insert into public.departamentos (nome, slug) values ('Atendimento', 'atendimento');
+        insert into public.advogados (nome, numero, instancia, departamento_id) select 'Loja', '5511999990000', 'loja', id from public.departamentos;
+        insert into public.contatos (numero, nome) values ('5511988887777', 'Cliente de prova');
+        insert into public.conversas (advogado_id, contato_id) select a.id, k.id from public.advogados a, public.contatos k;
+        insert into public.mensagens (conversa_id, origem, tipo, texto, id_uazapi) select id, 'contato', 'texto', 'Oi', 'p-186' from public.conversas;`);
+      const CONV = (await c.query("select id from public.conversas")).rows[0].id;
+      const cv = async () => (await c.query("select situacao, protocolo, esperando_desde is not null as espera from public.conversas")).rows[0];
+      const registrar = (assunto = null) => naTela("insert into public.zorvin_tratamentos (conversa_id, assunto_id, quem) values ($1, $2, $3) returning id, atendimento_id", [CONV, assunto, EU]);
+      const antes = await cv();
+
+      const semNada = await registrar();
+      ok("186c com a chave ligada, o registro sem assunto é recusado, com o código de sempre", semNada.erro === "23502" && (await cv()).situacao === antes.situacao, JSON.stringify(semNada));
+      const ASSUNTO = (await c.query("select id from public.zorvin_assuntos order by ordem limit 1")).rows[0].id;
+      const comAssunto = await registrar(ASSUNTO);
+      ok("…e com assunto finaliza como sempre", !comAssunto.erro && (await cv()).situacao === "finalizado", JSON.stringify(comAssunto));
+      const reabrir = () => naTela("update public.conversas set situacao = 'aberto' where id = $1 and situacao = 'finalizado' returning protocolo", [CONV]);
+      await reabrir();
+
+      await c.query("update public.zorvin_palavras set finalizar_pede_assunto = false where true");
+      const p1 = (await cv()).protocolo;
+      const seco = await registrar();
+      const fim = await cv();
+      ok("186d desligada, o registro sem assunto entra e finaliza, no mesmo protocolo e fora da fila",
+         !seco.erro && seco.linhas[0].atendimento_id && fim.situacao === "finalizado" && fim.protocolo === p1 && !fim.espera, JSON.stringify([seco, fim]));
+      const r = await reabrir();
+      const re = await cv();
+      ok("186e reabrir abre um protocolo novo", !r.erro && re.situacao === "aberto" && re.protocolo !== p1, JSON.stringify([r, re, p1]));
+
+      const rel = (await naTela("select public.zorvin_relatorio_tratados(now() - interval '1 day', now() + interval '1 minute') as r")).linhas?.[0]?.r;
+      ok("186f a finalização sem assunto conta no relatório, e só a com assunto entra no “por assunto”",
+         rel && rel.total.tratamentos === 2 && rel.por_assunto.length === 1 && rel.por_assunto[0].vezes === 1
+         && rel.registros.length === 2 && rel.registros.filter((x) => !x.assuntos).length === 1, JSON.stringify(rel));
+      const at = (await naTela("select public.zorvin_relatorio_atendimentos(now() - interval '1 day', now() + interval '1 minute') as r"));
+      ok("…e a contabilização dos protocolos responde", !at.erro, JSON.stringify(at).slice(0, 300));
+
+      await registrar();
+      const desf = await naTela(`update public.zorvin_tratamentos set desfeito_em = now(), desfeito_por = $2
+        where conversa_id = $1 and assunto_id is null and quando = (select max(quando) from public.zorvin_tratamentos) returning id`, [CONV, EU]);
+      ok("186g o clique sem assunto também se desfaz, e o mesmo protocolo volta", desf.linhas?.length === 1 && (await cv()).situacao === "aberto" && (await cv()).protocolo === re.protocolo, JSON.stringify(desf));
+
+      const deNovo = conferencia(await c.query(S101));
+      ok("186h rodar de novo não religa a chave", deNovo["finalizar pede o assunto"] === "desligado: finaliza no clique", JSON.stringify(deNovo));
+      ok("186i quem entrou não chama a função do gatilho",
+         (await c.query("select has_function_privilege('authenticated', 'public.zorvin_tratamento_sem_assunto()', 'execute') p, has_function_privilege('anon', 'public.zorvin_tratamento_sem_assunto()', 'execute') a")).rows.every((x) => !x.p && !x.a));
+      await c.query("update public.zorvin_palavras set finalizar_pede_assunto = true where true");
+      ok("186j religada, volta a pedir", (await registrar()).erro === "23502");
+    } finally {
+      await c.end().catch(() => {});
+      await raiz.query(`drop database if exists ${nome}`).catch(() => {});
+      await raiz.end();
+    }
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
