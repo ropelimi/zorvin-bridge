@@ -9331,6 +9331,61 @@ app.post('/permissoes/pessoa', soAdmin(async (req) => {
   return criarPessoaDaqui(req);
 }));
 
+// ============================================================
+//  QUEM ADMINISTRA MUDA O NOME DE UMA PESSOA (30/12)
+//
+//  Pedido do Rodrigo, na instalação da Ropelimi: a primeira conta nasce com o
+//  pedaço do e-mail como nome ("rodrigo"), e é o nome que assina o que a
+//  pessoa envia. Sem Vantoro não havia onde arrumar.
+//
+//  SÓ SEM VANTORO: com ele, `usuarios.nome` é reescrito a cada entrada pelo
+//  cadastro de lá, e o nome mudado aqui voltaria sozinho.
+//
+//  UMA ROTA PRÓPRIA, e não um campo a mais em `/permissoes/atendente`: aquela
+//  grava `acesso.definido = true` em toda gravação, e mudar o nome de quem
+//  ninguém configurou ainda tiraria dessa pessoa tudo o que ela vê. E o painel
+//  novo falando com uma ponte antiga recebe um 404, em vez desse estrago.
+//
+//  AS MENSAGENS ANTIGAS ACOMPANHAM: a bolha é ligada à pessoa pelo id, e o
+//  painel mostra o nome de hoje.
+// ============================================================
+const NOME_DA_PESSOA_MAXIMO = 80;
+
+async function mudarNomeDaqui(req) {
+  const c = req.body || {};
+  const id = String(c.usuario_id || '').trim();
+  if (!id) return { status: 400, corpo: { ok: false, erro: 'Informe de quem é o nome.' } };
+  // Os espaços repetidos e as quebras de linha viram um espaço só: o nome é
+  // comparado letra a letra em alguns lugares do painel.
+  const nome = String(c.nome || '').replace(/\s+/g, ' ').trim();
+  if (!nome) return { status: 400, corpo: { ok: false, erro: 'O nome não pode ficar em branco.' } };
+  if (nome.length > NOME_DA_PESSOA_MAXIMO) {
+    return { status: 400, corpo: { ok: false,
+      erro: `O nome pode ter até ${NOME_DA_PESSOA_MAXIMO} letras.` } };
+  }
+
+  const { data, error } = await supabase
+    .from('usuarios').update({ nome }).eq('id', id).select('id, nome');
+  if (error) {
+    return { status: 502, corpo: { ok: false, erro: `Não consegui salvar o nome (${error.message}).` } };
+  }
+  if (!(data || []).length) return { status: 404, corpo: { ok: false, erro: 'Não achei essa pessoa.' } };
+
+  // O nome guardado na conta de entrada acompanha (é o que o painel usa quando
+  // não consegue ler o cadastro). Falhar aqui não desfaz a mudança.
+  await alinharNomeDaConta(id, nome);
+  return { status: 200, corpo: { ok: true, usuario: { id: data[0].id, nome: data[0].nome } } };
+}
+
+app.options('/permissoes/nome', (req, res) => { liberarCors(res); res.sendStatus(204); });
+app.post('/permissoes/nome', soAdmin(async (req) => {
+  if (COM_VANTORO) {
+    return { status: 400, corpo: { ok: false,
+      erro: 'Com o Vantoro ligado, o nome da pessoa se muda no cadastro de lá.' } };
+  }
+  return mudarNomeDaqui(req);
+}));
+
 app.options('/permissoes/atendentes', (req, res) => { liberarCors(res); res.sendStatus(204); });
 app.get('/permissoes/atendentes', soAdmin((req, usuario) =>
   (COM_VANTORO ? listarAtendentes(req, usuario) : listarAtendentesDaqui(req, usuario))));

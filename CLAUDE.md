@@ -1887,6 +1887,17 @@ mês. A ponte do escritório é outro caso: ver "A ponte dorme à noite". Duas v
 guia diz: `VITE_BRIDGE_URL` no painel (sem ela, nada do painel fala com a
 ponte) e `PAINEL_ORIGEM` na ponte (opcional).
 
+**O que já vem ligado num cliente novo (30/12).** Pedido do Rodrigo: sem o botão
+de ligação (*"não é uma função que vamos comercializar"*), a transcrição já
+funcionando, o Quazar sem responder sozinho, e o "Sugerir resposta" e o
+"Melhorar o texto" funcionando. Nada mudou no `index.js`: a transcrição e o
+Quazar já nascem ligados quando a ponte tem `GROQ_API_KEY` e `ANTHROPIC_API_KEY`,
+e o guia passou a pedir as duas na instalação (eram opcionais); as respostas
+automáticas já nascem desligadas no banco, e o guia ganhou a conferência. O
+telefone some por uma variável do painel (`VITE_LIGACOES=desligado`), que o
+escritório e a UNG não têm. O guia também passou a mandar desligar o cadastro
+aberto da Supabase.
+
 **A marca NÃO muda, e é decisão do Rodrigo (03/12):** *"A marca sempre será
 Ropelimi Zorvin, porque é o nome do sistema. Assim como Quazar, que não deve
 mudar o nome."* Não proponha marca configurável: todo cliente usa o Ropelimi
@@ -2311,6 +2322,12 @@ serviço de e-mail e esperar uma confirmação que nunca chega é a pessoa não
 entrar no primeiro dia. A linha de `usuarios` é escrita **aqui também**, e não é
 desconfiança do gatilho do 001: ele desiste em silêncio de propósito, e a pessoa
 sem linha ficaria fora da lista da tela que acabou de cadastrá-la.
+
+`POST /permissoes/nome` muda o nome de uma pessoa (30/12): só quem administra, e
+só sem Vantoro (com ele, `usuarios.nome` é reescrito a cada entrada). É uma rota
+própria porque `/permissoes/atendente` grava `acesso.definido = true` em toda
+gravação, e mudar o nome por ela tiraria o acesso de quem ninguém configurou. O
+nome da conta de entrada acompanha (`alinharNomeDaConta`).
 
 Prova: seção 52.
 
