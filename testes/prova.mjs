@@ -35909,7 +35909,9 @@ console.log("\n183. O CRM: os contatos salvos no celular");
 // ============================================================
 console.log("\n184. Marcar como lida também no WhatsApp");
 {
-  const LIGADA = { LIDA_NO_WHATSAPP: "ligado" };
+  // Ligada é o padrão (31/12). A variável daqui só encurta a espera da rajada.
+  const LIGADA = { LIDA_RAJADA_MS: "100" };
+  const DESLIGADA = { LIDA_NO_WHATSAPP: "desligado", LIDA_RAJADA_MS: "100" };
   const cena = (conversa = {}, contato = {}) => ({
     contatos: [{ id: "k1", numero: "5571988887777", nome: "Contato de prova", ...contato }],
     conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", nao_lidas: 0, ...conversa }],
@@ -35929,7 +35931,7 @@ console.log("\n184. Marcar como lida também no WhatsApp");
 
   // ---- 184a. desligada: nada muda ----
   {
-    const t = await subirTudo({}, { tabelas: cena() });
+    const t = await subirTudo(DESLIGADA, { tabelas: cena() });
     ok("184a desligada, o status não anuncia", !("lida_no_whatsapp" in await status(t)));
     const r = await marcar(t);
     ok("e a rota não vai ao WhatsApp", r.status === 200 && r.corpo.marcou === false && !lidas(t).length, JSON.stringify(r));
@@ -36013,7 +36015,20 @@ console.log("\n184. Marcar como lida também no WhatsApp");
     ok("e a marca que saiu daqui, voltando atrasada, não desfaz a seguinte", selo() === 0 && lidas(t).length === 2, JSON.stringify([selo(), lidas(t)]));
     await t.parar();
 
-    const d = await subirTudo({}, { tabelas: cena() });
+    // O TELEFONE QUE SE RECONECTA: várias conversas juntas não são gente marcando.
+    const muitas = [1, 2, 3, 4, 5, 6].map((n) => `557198888700${n}`);
+    const v = await subirTudo(LIGADA, { tabelas: {
+      contatos: muitas.map((numero, i) => ({ id: `k${i}`, numero, nome: `Contato ${i}` })),
+      conversas: muitas.map((_n, i) => ({ id: `c${i}`, advogado_id: TELEFONE.id, contato_id: `k${i}`, nao_lidas: 0 })) } });
+    const aviso = (numero) => fetch(`http://127.0.0.1:${v.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ EventType: "chats", owner: TELEFONE.numero, chat: { wa_chatid: `${numero}@s.whatsapp.net`, wa_unreadCount: 1, wa_lastMsgTimestamp: 1 } }) });
+    await Promise.all(muitas.map(aviso));
+    await espera(600);
+    ok("184j seis conversas juntas do mesmo telefone não acendem nenhum selo", v.sb.dados.conversas.every((c) => c.nao_lidas === 0),
+       JSON.stringify(v.sb.dados.conversas.map((c) => c.nao_lidas)));
+    await v.parar();
+
+    const d = await subirTudo(DESLIGADA, { tabelas: cena() });
     const r = await fetch(`http://127.0.0.1:${d.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ EventType: "chats", owner: TELEFONE.numero, chat: { wa_chatid: "5571988887777@s.whatsapp.net", wa_unreadCount: 1, wa_lastMsgTimestamp: 1 } }) });
     await espera(400);

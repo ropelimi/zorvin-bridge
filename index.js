@@ -10351,8 +10351,10 @@ app.post('/contato/foto', rotaVantoro(async (req) => {
 //
 //    - só acontece no botão "Marcar como lida". Abrir a conversa não marca
 //      nada, aqui nem lá;
-//    - é ligado cliente a cliente (`LIDA_NO_WHATSAPP=ligado`). Sem a variável,
-//      nada disto roda e o painel nem chama esta rota;
+//    - vem LIGADO em todos desde 31/12, com o sim dele depois de testar no
+//      celular ("Pode ligar em todos, e deixar como padrão para novos clientes
+//      também"). `LIDA_NO_WHATSAPP=desligado` tira: nada disto roda e o painel
+//      nem chama esta rota;
 //    - o Quazar não passa por aqui: quem chama é a tela, com uma pessoa.
 //
 //  "MARCAR COMO NÃO LIDA" VAI TAMBÉM, com `lida: false` (pedido dele, no mesmo
@@ -10365,7 +10367,7 @@ app.post('/contato/foto', rotaVantoro(async (req) => {
 //  cliente escreveu nesse meio-tempo, a mensagem nova ninguém leu, e dizer a
 //  ele que foi lida seria mentira.
 // ============================================================
-const LIDA_NO_WHATSAPP = String(process.env.LIDA_NO_WHATSAPP || '').trim().toLowerCase() === 'ligado';
+const LIDA_NO_WHATSAPP = String(process.env.LIDA_NO_WHATSAPP || '').trim().toLowerCase() !== 'desligado';
 
 /** Os endereços em que a conversa pode estar no aparelho, na ordem. Grupo tem
  *  um só. O celular pode estar guardado na outra forma do nono dígito, e a
@@ -10398,12 +10400,21 @@ function enderecosDaConversa(numero) {
 //      que mandamos volta como evento, e o "não lida" de um clique chegaria
 //      depois do "lida" do clique seguinte.
 //
+//    - UM DE CADA VEZ. Uma pessoa marca uma conversa e depois outra; o telefone
+//      que se reconecta pode mandar o retrato de dezenas juntas, e muitas têm
+//      um por ler no aparelho e já foram tratadas aqui. O aviso espera 3 s, e
+//      mais de cinco conversas do mesmo telefone em 10 s não marcam nada.
+//
 //  O ZERO NÃO FAZ NADA: o aparelho zera ao só ABRIR a conversa, e o Rodrigo
 //  pediu que abrir no celular não marque como lida aqui.
 // ------------------------------------------------------------
 const MARCA_NOSSA_MS = 15 * 1000;
 const MENSAGEM_RECENTE_MS = 20 * 1000;
+const RAJADA_ESPERA_MS = Number(process.env.LIDA_RAJADA_MS) || 3000;   // a variável é da bancada
+const RAJADA_JANELA_MS = 10 * 1000;
+const RAJADA_CONVERSAS = 5;
 const marcadasPorNos = new Map();   // conversa → quando
+const naoLidasPorTelefone = new Map();   // telefone → (conversa → quando)
 
 function anotarMarcaNossa(conversaId) {
   const agora = Date.now();
@@ -10423,6 +10434,18 @@ async function marcadaNoCelular(corpo) {
   // O `@lid` não é telefone: aí vale o `phone`, que é.
   const endereco = jid && !jid.includes('@lid') ? jid : String(chat.phone || '');
   if (!endereco) return;
+
+  const telefone = String(corpo.owner || '');
+  const vindas = naoLidasPorTelefone.get(telefone) || new Map();
+  naoLidasPorTelefone.set(telefone, vindas);
+  vindas.set(endereco, Date.now());
+  await new Promise((r) => setTimeout(r, RAJADA_ESPERA_MS));
+  for (const [quem, quando] of vindas) if (Date.now() - quando > RAJADA_JANELA_MS) vindas.delete(quem);
+  if (vindas.size > RAJADA_CONVERSAS) {
+    console.log(`Não lida no celular: ${vindas.size} conversas juntas, é o telefone se atualizando; não marquei nenhuma.`);
+    return;
+  }
+
   const conversaId = await acharConversaDaMensagem(
     { owner: corpo.owner, chat: { phone: endereco } },
     { owner: corpo.owner, chatid: endereco, fromMe: true });
