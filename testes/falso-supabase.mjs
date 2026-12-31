@@ -921,6 +921,9 @@ export function subirFalsoVantoro({ usuarios = [], porta = 0, demora = 0, naoJso
 // quantas tentativas perdidas a ponte faz por mídia.
 export function subirFalsaUazapi({
   porta = 0, historico = [], sufixo = "@s.whatsapp.net",
+  // A AGENDA DO CELULAR (30/12): a lista que `/contacts/list` pagina. Com
+  // `agendaAntiga`, a rota com páginas não existe e só `GET /contacts` responde.
+  agenda = null, agendaAntiga = false, agendaFalha = null,
   rotaDeDownload = "/message/downloadmedia", arquivo = null,
   // A rota atende e diz que a mensagem NÃO TEM arquivo. O texto é o da Uazapi
   // de verdade; passar outro serve para provar que a ponte só para diante das
@@ -1057,6 +1060,16 @@ export function subirFalsaUazapi({
       const de = Number(pedido.offset || 0);
       const quantas = Number(pedido.limit || 100);
       return responder(200, { messages: historico.slice(de, de + quantas) });
+    }
+
+    if (agenda && /^\/contacts(\/list)?$/.test(url.pathname)) {
+      const emErro = (codigo) => { res.writeHead(codigo, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: "de mentira" })); };
+      if (agendaFalha) return emErro(agendaFalha);
+      if (url.pathname === "/contacts") return req.method === "GET" ? responder(200, agenda) : emErro(405);
+      if (agendaAntiga) return emErro(404);
+      const de = Number((json && json.offset) || 0), quantas = Number((json && json.limit) || 100);
+      return responder(200, { contacts: agenda.slice(de, de + quantas), totalDeviceContacts: agenda.length,
+        pagination: { totalRecords: agenda.length, limit: quantas, offset: de, hasMore: de + quantas < agenda.length, nextOffset: de + quantas } });
     }
 
     const ROTAS_DE_FOTO = ["/chat/details", "/chat/GetNameAndImageURL", "/contact/picture"];

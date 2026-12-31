@@ -2237,6 +2237,9 @@ async function processarEventoDoWebhook(corpo) {
     // O banco fora do ar por um minuto passa a custar um minuto de atraso, e
     // não uma mensagem.
     if (contErro) throw new Error(`não consegui gravar o contato: ${contErro.message}`);
+    // O NOME SALVO NO CELULAR, onde o CRM está ligado (30/12). Não segura a
+    // mensagem: sem ele, o contato só fica com o nome que já tinha.
+    if (!chat.ehGrupo) nomeDaAgendaNaMensagem(contato, body.chat, m).catch(() => {});
 
     // A CONVERSA entre este advogado e este contato.
     const { data: conversa, error: convErro } = await supabase
@@ -8046,6 +8049,9 @@ app.get('/vantoro/status', (req, res) => {
     configurado: Boolean(VANTORO_URL && VANTORO_TOKEN),
     // O sistema de alunos (a captação): o painel mostra a Ficha do contato.
     captacao: CAPTACAO_LIGADA,
+    // O CRM próprio (30/12): os contatos do celular e a ficha de cada um. Só
+    // aparece onde foi ligado; sem a variável o campo nem vai.
+    ...(crmNoAr() ? { crm: true } : {}),
     url: VANTORO_URL ? VANTORO_URL.replace(/\/\/[^/]+/, '//…') : null,
   });
 });
@@ -9454,7 +9460,7 @@ async function linhaParaConectar(id) {
   return { linha };
 }
 
-async function perguntarAUazapi(linha, caminho, opcoes = {}) {
+async function pedirAUazapi(linha, caminho, opcoes = {}) {
   const servidor = String(linha.servidor).trim().replace(/\/+$/, '');
   const resp = await fetchComTimeout(`${servidor}${caminho}`, {
     ...opcoes,
@@ -9470,9 +9476,14 @@ async function perguntarAUazapi(linha, caminho, opcoes = {}) {
   if (!resp.ok) {
     const motivo = corpo && (corpo.error || corpo.message) ? `: ${String(corpo.error || corpo.message).slice(0, 160)}` : '';
     return { falha: { status: 502, corpo: { ok: false,
-      erro: `A Uazapi respondeu ${resp.status} ao telefone ${linha.nome}${motivo}.` } } };
+      erro: `A Uazapi respondeu ${resp.status} ao telefone ${linha.nome}${motivo}.` } }, http: resp.status };
   }
-  return { conexao: lerConexaoDaUazapi(corpo) };
+  return { corpo };
+}
+
+async function perguntarAUazapi(linha, caminho, opcoes = {}) {
+  const r = await pedirAUazapi(linha, caminho, opcoes);
+  return r.falha ? r : { conexao: lerConexaoDaUazapi(r.corpo) };
 }
 
 function respostaDaConexao(linha, conexao) {
@@ -19425,6 +19436,230 @@ async function nomearPelaFicha(contatoId, nome) {
     return false;
   }
   return Boolean(data && data.length);
+}
+
+// ============================================================
+//  O CRM DO ZORVIN: OS CONTATOS SALVOS NO CELULAR (30/12)
+//
+//  Pedido do Rodrigo, para a instalação da Ropelimi: "ter uma forma de puxar
+//  os dados dos meus contatos salvos do Google (ou iCloud, não sei), para que
+//  apareçam com o mesmo nome que eu os salvei no meu iPhone".
+//
+//  NEM GOOGLE, NEM ICLOUD: o WhatsApp do celular já manda a agenda aos aparelhos
+//  ligados nele, e a Uazapi é um deles. `POST /contacts/list` com
+//  `contactScope: address_book` devolve o número e o nome salvos, venham de que
+//  conta vierem. Quem não tem WhatsApp vem pelo arquivo que o iPhone exporta.
+//
+//  SÓ ONDE SE LIGA (`CRM_PROPRIO=ligado`), e só com o script de `sql/crm`
+//  rodado. Sem a variável nada disto existe: nem a rota, nem a rodada, nem o
+//  campo no `/vantoro/status`, nem uma pergunta a mais ao banco.
+//
+//  NADA MUDA ANTES DE ALGUÉM CONFERIR: o primeiro pedido (`aplicar` falso) só
+//  conta. A rodada do dia e o nome que vem na mensagem só valem depois da
+//  primeira vez que a agenda foi trazida. As regras do que pode mudar moram no
+//  banco (`zorvin_crm_trazer`), numa transação só.
+//
+//  O LOG NUNCA LEVA NOME NEM NÚMERO: são os contatos particulares de alguém.
+// ============================================================
+const CRM_LIGADO = String(process.env.CRM_PROPRIO || '').trim().toLowerCase() === 'ligado';
+let crmSemTabela = false;
+const crmNoAr = () => CRM_LIGADO && !crmSemTabela;
+const semATabelaDoCrm = (e) => Boolean(e) && ['42P01', '42883', 'PGRST202', 'PGRST205'].includes(e.code);
+
+/** O número como o WhatsApp o escreve (com o país), ou nulo quando não dá para
+ *  saber: "99999-1234" sem DDD poderia ser de qualquer cidade, e adivinhar
+ *  poria o nome de uma pessoa na conversa de outra. */
+function numeroDaAgenda(bruto) {
+  const cru = String(bruto || '').trim();
+  let d = cru.replace(/\D/g, '');
+  if (/^(\+|00)/.test(cru)) {
+    d = d.replace(/^00/, '');
+    return d.length >= 8 && d.length <= 15 ? d : null;
+  }
+  if (d.startsWith('55') && (d.length === 12 || d.length === 13)) return d;
+  // "011 99999-1234" e "0 15 11 99999-1234" (com a operadora no meio).
+  if (d.startsWith('0')) d = d.length >= 13 ? d.slice(3) : d.slice(1);
+  return /^[1-9][1-9]\d{8,9}$/.test(d) ? `55${d}` : null;
+}
+
+/** A agenda de um telefone, pela Uazapi: [{ nome, numeros: [n] }]. */
+async function agendaDoTelefone(linha) {
+  const itens = [];
+  const vistos = new Set();
+  const juntar = (lista) => {
+    let novos = 0;
+    for (const c of lista) {
+      // Só número de verdade: grupo, canal e o identificador escondido
+      // (`@lid`) não têm telefone para casar com contato nenhum.
+      const m = /^(\d{8,15})(?::\d+)?@(?:s\.whatsapp\.net|c\.us)$/.exec(String((c && c.jid) || ''));
+      if (!m || vistos.has(m[1])) continue;
+      vistos.add(m[1]);
+      novos += 1;
+      const nome = String(c.contact_name || c.contact_FirstName || '').trim();
+      if (nome) itens.push({ nome, numeros: [m[1]] });
+    }
+    return novos;
+  };
+  const LIMITE = 1000;
+  for (let pagina = 0; pagina < 40; pagina += 1) {
+    const r = await pedirAUazapi(linha, '/contacts/list', { method: 'POST',
+      body: JSON.stringify({ limit: LIMITE, offset: pagina * LIMITE, contactScope: 'address_book' }) });
+    if (r.falha) {
+      // A Uazapi de versão antiga não tem a rota com páginas; a simples traz
+      // a lista inteira. No meio das páginas, a falha é falha: meia agenda
+      // com cara de inteira esconderia gente.
+      if (pagina > 0 || ![404, 405].includes(r.http)) return r;
+      const simples = await pedirAUazapi(linha, '/contacts');
+      if (simples.falha) return simples;
+      const lista = Array.isArray(simples.corpo) ? simples.corpo : (simples.corpo && simples.corpo.contacts) || [];
+      juntar(lista);
+      break;
+    }
+    const lista = (r.corpo && Array.isArray(r.corpo.contacts)) ? r.corpo.contacts : null;
+    if (!lista) return { falha: { status: 502, corpo: { ok: false, erro: 'A Uazapi respondeu sem a lista de contatos.' } } };
+    const novos = juntar(lista);
+    const temMais = r.corpo.pagination && typeof r.corpo.pagination.hasMore === 'boolean'
+      ? r.corpo.pagination.hasMore : lista.length >= LIMITE;
+    // `novos === 0` é o servidor que ignora o `offset`: sem isto, a mesma
+    // página viria quarenta vezes.
+    if (!temMais || !lista.length || novos === 0) break;
+  }
+  return { itens };
+}
+
+/** A agenda de todos os telefones ligados, sempre na mesma ordem: o mesmo
+ *  número em dois celulares fica com o nome do primeiro, e não troca todo dia. */
+async function agendaDosTelefones() {
+  const { data, error } = await supabase.from('advogados')
+    .select('id, nome, numero, token, servidor, ativo').order('id', { ascending: true });
+  if (error) throw error;
+  const linhas = (data || []).filter((l) => l.ativo !== false && l.token && l.servidor);
+  if (!linhas.length) return { falha: { status: 409, corpo: { ok: false, erro: 'Nenhum telefone está ligado ao Zorvin ainda.' } } };
+  const itens = [];
+  for (const linha of linhas) {
+    const r = await agendaDoTelefone(linha);
+    if (r.falha) return r;
+    itens.push(...r.itens);
+  }
+  return { itens };
+}
+
+const TETO_DO_ARQUIVO = 20000;
+/** O que o painel leu do arquivo do iPhone, limpo. */
+function itensDoArquivo(lista) {
+  const itens = [];
+  let semNumero = 0;
+  for (const c of lista.slice(0, TETO_DO_ARQUIVO)) {
+    const nome = String((c && c.nome) || '').trim();
+    const crus = Array.isArray(c && c.telefones) ? c.telefones.slice(0, 20) : [];
+    if (!nome || !crus.length) continue;
+    const numeros = [...new Set(crus.map(numeroDaAgenda).filter(Boolean))];
+    if (!numeros.length) { semNumero += 1; continue; }
+    itens.push({ nome, numeros, empresa: String(c.empresa || '').trim() || null, email: String(c.email || '').trim() || null });
+  }
+  return { itens, semNumero };
+}
+
+async function trazerAAgenda(itens, origem, aplicar) {
+  const { data, error } = await supabase.rpc('zorvin_crm_trazer',
+    { p_itens: itens, p_origem: origem, p_aplicar: aplicar });
+  if (error) {
+    if (semATabelaDoCrm(error)) crmSemTabela = true;
+    throw error;
+  }
+  return data;
+}
+
+app.options('/crm/agenda', (req, res) => { liberarCors(res); res.sendStatus(204); });
+app.post('/crm/agenda', rotaVantoro(async (req, usuario) => {
+  try {
+    return await rotaDaAgenda(req, usuario);
+  } catch (e) {
+    // A frase de falha de `rotaVantoro` fala do Vantoro, e aqui não há um.
+    console.error('CRM:', (e && e.code) || '', (e && e.message) || e);
+    return { status: 502, corpo: { ok: false, erro: 'Não consegui trazer os contatos agora, e nada mudou. Tente de novo em um minuto.' } };
+  }
+}));
+async function rotaDaAgenda(req, usuario) {
+  if (!crmNoAr()) return { status: 404, corpo: { ok: false, erro: 'O CRM não está ligado neste Zorvin.' } };
+  const { data: eu, error } = await supabase.from('usuarios').select('admin, ativo').eq('id', usuario.id).maybeSingle();
+  if (error) throw error;
+  if (!eu || !eu.admin || eu.ativo === false) {
+    return { status: 403, corpo: { ok: false, erro: 'Só quem administra pode trazer os contatos do celular.' } };
+  }
+  const corpo = req.body || {};
+  let itens;
+  let semNumero = 0;
+  if (corpo.origem === 'arquivo') {
+    if (!Array.isArray(corpo.contatos)) return { status: 400, corpo: { ok: false, erro: 'Não achei contatos neste arquivo.' } };
+    if (corpo.contatos.length > TETO_DO_ARQUIVO) {
+      return { status: 413, corpo: { ok: false, erro: `Este arquivo tem mais de ${TETO_DO_ARQUIVO.toLocaleString('pt-BR')} contatos. Exporte em partes.` } };
+    }
+    ({ itens, semNumero } = itensDoArquivo(corpo.contatos));
+  } else {
+    const r = await agendaDosTelefones();
+    if (r.falha) return r.falha;
+    itens = r.itens;
+  }
+  if (!itens.length) {
+    return { status: 200, corpo: { ok: true, vazio: true, sem_numero: semNumero, aplicado: false } };
+  }
+  const aplicar = corpo.aplicar === true;
+  const resumo = await trazerAAgenda(itens, corpo.origem === 'arquivo' ? 'arquivo' : 'whatsapp', aplicar);
+  if (aplicar) console.log(`CRM: agenda trazida (${corpo.origem === 'arquivo' ? 'arquivo' : 'WhatsApp'}): ${resumo.numeros} número(s), ${resumo.novos} novo(s), ${resumo.trocam} nome(s) trocado(s).`);
+  return { status: 200, corpo: { ok: true, ...resumo, sem_numero: semNumero } };
+}
+
+/** O nome salvo, que vem na própria mensagem (`wa_contactName`). O contato que
+ *  acabou de ser salvo no celular aparece certo sem esperar a rodada. */
+async function nomeDaAgendaNaMensagem(contato, chat, m) {
+  if (!crmNoAr() || !contato || !contato.id) return;
+  const nome = String((chat && chat.wa_contactName) || '').replace(/\s+/g, ' ').trim();
+  // IGUAL AO DO PERFIL NÃO DIZ NADA: pode ser o próprio perfil repetido, e
+  // gravá-lo como "salvo no celular" prenderia um nome que ninguém salvou.
+  if (!nome || nome === contato.nome || nome === String((chat && chat.wa_name) || '').trim()
+      || (!m.fromMe && nome === String(m.senderName || '').trim())) return;
+  const { error } = await supabase.rpc('zorvin_crm_nome_da_mensagem', { p_contato: contato.id, p_nome: nome });
+  if (error) {
+    if (semATabelaDoCrm(error)) crmSemTabela = true;
+    console.error('CRM: não consegui pôr o nome da agenda no contato', error.code || error.message);
+  }
+}
+
+// A RODADA DO DIA. De meia em meia hora pergunta se já passou quase um dia, e
+// não "a tal hora": a ponte grátis dorme de madrugada, e uma hora marcada
+// cairia sempre com ela fora do ar.
+const CRM_CONFERIR_MS = Number(process.env.CRM_CONFERIR_MS) || 30 * 60 * 1000;
+const CRM_DE_NOVO_MS = Number(process.env.CRM_DE_NOVO_MS) || 20 * 60 * 60 * 1000;
+let crmRodando = false;
+async function atualizarAAgenda() {
+  if (!crmNoAr() || desligando || crmRodando) return;
+  crmRodando = true;
+  try {
+    const { data, error } = await supabase.from('zorvin_crm_estado').select('trazida_em, ultima_em').eq('id', true).maybeSingle();
+    if (error) {
+      if (semATabelaDoCrm(error)) {
+        crmSemTabela = true;
+        console.error('CRM: CRM_PROPRIO está ligado, mas falta rodar sql/crm/001-o-crm-do-zorvin.sql no banco. O CRM fica escondido até a ponte subir de novo.');
+      } else console.error('CRM: não consegui ler o estado', error.code || error.message);
+      return;
+    }
+    if (!data || !data.trazida_em) return;
+    if (Date.now() - new Date(data.ultima_em || 0).getTime() < CRM_DE_NOVO_MS) return;
+    const r = await agendaDosTelefones();
+    if (r.falha) { console.error('CRM: a agenda não veio hoje;', r.falha.corpo.erro); return; }
+    if (!r.itens.length) { console.log('CRM: a agenda veio vazia; não mudei nada.'); return; }
+    const resumo = await trazerAAgenda(r.itens, 'whatsapp', true);
+    console.log(`CRM: agenda atualizada: ${resumo.novos} contato(s) novo(s), ${resumo.trocam} nome(s) trocado(s).`);
+  } catch (e) {
+    console.error('CRM (rodada do dia):', (e && e.code) || (e && e.message) || e);
+  } finally {
+    crmRodando = false;
+  }
+}
+if (CRM_LIGADO) {
+  setTimeout(() => { atualizarAAgenda().catch(() => {}); }, Number(process.env.CRM_PRIMEIRA_MS) || 15000).unref();
+  setInterval(() => { atualizarAAgenda().catch(() => {}); }, CRM_CONFERIR_MS).unref();
 }
 
 let nomearRodando = false;
