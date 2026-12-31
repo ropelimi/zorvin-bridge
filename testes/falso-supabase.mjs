@@ -930,6 +930,9 @@ export function subirFalsaUazapi({
   // É o único jeito de exercitar a tradução do motivo do erro sem depender de
   // uma Uazapi de verdade recusando uma mensagem.
   falharEnvio = null,
+  // Como o `/chat/read` responde, por endereço: `(number) => ({ status, corpo })`.
+  // Devolver `null` é o de sempre (200).
+  aoMarcarLida = null,
   // A foto de perfil, e por qual rota ela é servida. Como no download de
   // mídia, a rota varia com a versão do servidor — as outras devolvem 404, e é
   // isso que faz a ponte ter de procurar (e faz o teste medir se ela procura).
@@ -1057,6 +1060,12 @@ export function subirFalsaUazapi({
       const de = Number(pedido.offset || 0);
       const quantas = Number(pedido.limit || 100);
       return responder(200, { messages: historico.slice(de, de + quantas) });
+    }
+
+    if (url.pathname === "/chat/read") {
+      const r = aoMarcarLida ? aoMarcarLida(String((json && json.number) || "")) : null;
+      if (r) return responder(r.status || 200, r.corpo || {});
+      return responder(200, { response: "Chat read status updated successfully" });
     }
 
     const ROTAS_DE_FOTO = ["/chat/details", "/chat/GetNameAndImageURL", "/contact/picture"];
