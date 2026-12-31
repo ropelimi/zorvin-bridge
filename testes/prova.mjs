@@ -35521,15 +35521,244 @@ console.log("\n182. O Quazar não chama o cliente ao escritório");
   }
 }
 
+// ==================================================================
+//  183. O CRM DO ZORVIN: OS CONTATOS SALVOS NO CELULAR (30/12)
+// ==================================================================
+//
+// Pedido do Rodrigo, para a Ropelimi: os contatos com o nome que ele salvou no
+// iPhone. A agenda vem da Uazapi; as regras do que muda moram no banco, e a
+// segunda metade desta seção roda o script num Postgres de verdade.
+console.log("\n183. O CRM: os contatos salvos no celular");
+{
+  const ADMIN = { usuarios: [{ id: "u1", nome: "Rodrigo", admin: true, ativo: true }] };
+  const LIGADO = { CRM_PROPRIO: "ligado", CRM_PRIMEIRA_MS: "3600000" };
+  const RESUMO = { pessoas: 1, numeros: 1, novos: 1, trocam: 0, mantidos: 0, iguais: 0, repetidos: 0, amostra: [], aplicado: false };
+  const comRpc = (chamadas) => ({
+    zorvin_crm_trazer: (j) => { chamadas.push(j); return { corpo: { ...RESUMO, aplicado: j.p_aplicar } }; },
+    zorvin_crm_nome_da_mensagem: (j) => { chamadas.push({ mensagem: j }); return { corpo: true }; } });
+  const pedir = (t, corpo, auth = "Bearer jwt-bom") => fetch(`http://127.0.0.1:${t.porta}/crm/agenda`, { method: "POST",
+    headers: { "Content-Type": "application/json", ...(auth ? { Authorization: auth } : {}) }, body: JSON.stringify(corpo) })
+    .then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+  const status = (t) => fetch(`http://127.0.0.1:${t.porta}/vantoro/status`).then((r) => r.json());
+  const pessoa = (n, nome) => ({ jid: `${n}@s.whatsapp.net`, contact_name: nome, contact_FirstName: nome.split(" ")[0] });
+
+  // ---- 183a. sem a variável, nada existe ----
+  {
+    const chamadas = [];
+    const t = await subirTudo({}, { tabelas: ADMIN, rpcs: comRpc(chamadas), uazapi: { agenda: [pessoa("5511900000001", "Ana")] } });
+    const st = await status(t);
+    ok("183a sem CRM_PROPRIO, o status nem fala de CRM", !("crm" in st), JSON.stringify(st));
+    ok("…e a rota não atende", (await pedir(t, {})).status === 404);
+    const msg = mensagemDaUazapi("Oi", "crm-0");
+    await fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...msg, chat: { wa_name: "Perfil", wa_contactName: "Salvo", phone: "+55 11 99999-8888" } }) });
+    await espera(700);
+    ok("…e a mensagem não pergunta nada a mais ao banco", chamadas.length === 0 && t.sb.dados.contatos[0]?.nome === "Perfil",
+       JSON.stringify([chamadas, t.sb.dados.contatos]));
+    await t.parar();
+  }
+
+  // ---- 183b. quem pode, e o que vai da Uazapi ----
+  {
+    const chamadas = [];
+    const agenda = [pessoa("5511900000001", "Ana Contadora"), { jid: "123456@lid", contact_name: "Escondido" },
+      { jid: "120363@g.us", contact_name: "Grupo" }, { jid: "5511900000002@s.whatsapp.net", contact_name: "", contact_FirstName: "" },
+      { jid: "5511900000003:12@s.whatsapp.net", contact_name: "", contact_FirstName: "Só O Primeiro" },
+      ...Array.from({ length: 1500 }, (_, i) => pessoa(String(5511910000000 + i), `Pessoa ${i}`))];
+    const t = await subirTudo(LIGADO, { tabelas: ADMIN, rpcs: comRpc(chamadas), uazapi: { agenda } });
+    ok("183b o status diz que há CRM", (await status(t)).crm === true);
+    ok("…sem login, nada", (await pedir(t, {}, null)).status === 401);
+    const r = await pedir(t, { origem: "whatsapp" });
+    ok("…conferir responde o resumo, sem aplicar", r.status === 200 && r.json.ok && r.json.aplicado === false && chamadas[0]?.p_aplicar === false, JSON.stringify(r));
+    const itens = chamadas[0]?.p_itens || [];
+    ok("…a agenda vem inteira, de mil em mil", itens.length === 1502, String(itens.length));
+    ok("…sem grupo, sem número escondido e sem quem não tem nome",
+       !itens.some((i) => /Escondido|Grupo/.test(i.nome)) && !itens.some((i) => i.numeros[0] === "5511900000002"));
+    ok("…e o número do aparelho sai do endereço", itens.some((i) => i.nome === "Só O Primeiro" && i.numeros[0] === "5511900000003"));
+    const pedidosDaAgenda = t.uaz.recebidas.filter((p) => /contacts/.test(p.caminho || p.url || ""));
+    ok("…pedindo só os da agenda", pedidosDaAgenda.length === 2 && pedidosDaAgenda.every((p) => JSON.stringify(p).includes("address_book")), JSON.stringify(pedidosDaAgenda).slice(0, 300));
+    const a = await pedir(t, { origem: "whatsapp", aplicar: true });
+    ok("…aplicar só com o pedido", a.json.aplicado === true && chamadas[1]?.p_aplicar === true);
+    ok("…e o log não leva nome nem número", !/Ana Contadora|5511900000001/.test(t.registro.join("")));
+    await t.parar();
+  }
+  {
+    const chamadas = [];
+    const t = await subirTudo(LIGADO, { tabelas: { usuarios: [{ id: "u1", nome: "Ana", admin: false, ativo: true }] }, rpcs: comRpc(chamadas), uazapi: { agenda: [pessoa("5511900000001", "Ana")] } });
+    ok("183b-bis quem não administra não traz", (await pedir(t, { aplicar: true })).status === 403 && chamadas.length === 0);
+    await t.parar();
+  }
+
+  // ---- 183c. a Uazapi antiga, e a que falha ----
+  {
+    const chamadas = [];
+    const t = await subirTudo(LIGADO, { tabelas: ADMIN, rpcs: comRpc(chamadas), uazapi: { agenda: [pessoa("5511900000001", "Ana")], agendaAntiga: true } });
+    const r = await pedir(t, {});
+    ok("183c a versão sem páginas responde pela rota simples", r.status === 200 && chamadas[0]?.p_itens.length === 1, JSON.stringify(r));
+    await t.parar();
+  }
+  {
+    const chamadas = [];
+    const t = await subirTudo(LIGADO, { tabelas: ADMIN, rpcs: comRpc(chamadas), uazapi: { agenda: [], agendaFalha: 500 } });
+    const r = await pedir(t, { aplicar: true });
+    ok("…a falha é dita, e nada é aplicado", r.status === 502 && /500/.test(r.json.erro) && chamadas.length === 0, JSON.stringify(r));
+    await t.parar();
+  }
+  {
+    const chamadas = [];
+    const t = await subirTudo(LIGADO, { tabelas: ADMIN, rpcs: comRpc(chamadas), uazapi: { agenda: [] } });
+    const r = await pedir(t, { aplicar: true });
+    ok("…e a agenda vazia não vira 'trouxe'", r.status === 200 && r.json.vazio === true && chamadas.length === 0, JSON.stringify(r));
+    await t.parar();
+  }
+
+  // ---- 183d. o arquivo do iPhone ----
+  {
+    const chamadas = [];
+    const t = await subirTudo(LIGADO, { tabelas: ADMIN, rpcs: comRpc(chamadas) });
+    const r = await pedir(t, { origem: "arquivo", contatos: [
+      { nome: "Um", telefones: ["(11) 99999-0001", "+55 11 99999-0001", "011 3333-4444"], empresa: "Casa", email: "um@x.com" },
+      { nome: "Operadora", telefones: ["0 15 11 99999-0002"] }, { nome: "Fora", telefones: ["+1 (415) 555-0100", "00 351 912 345 678"] },
+      { nome: "Sem DDD", telefones: ["99999-0003"] }, { nome: "Curto", telefones: ["190"] }, { nome: "", telefones: ["11999990004"] }, null] });
+    const itens = chamadas[0]?.p_itens || [];
+    ok("183d os números ganham o país, e o repetido do cartão conta um",
+       JSON.stringify(itens.map((i) => i.numeros)) === JSON.stringify([["5511999990001", "551133334444"], ["5511999990002"], ["14155550100", "351912345678"]]), JSON.stringify(itens));
+    ok("…o número sem DDD não é adivinhado, e é contado", r.json.sem_numero === 2, JSON.stringify(r.json));
+    ok("…empresa e e-mail vão junto, com a origem certa", itens[0]?.empresa === "Casa" && itens[0]?.email === "um@x.com" && chamadas[0].p_origem === "arquivo");
+    ok("…e o pedido sem lista é recusado", (await pedir(t, { origem: "arquivo" })).status === 400);
+    await t.parar();
+  }
+
+  // ---- 183e. o nome que vem na mensagem ----
+  {
+    const chamadas = [];
+    const t = await subirTudo(LIGADO, { tabelas: ADMIN, rpcs: comRpc(chamadas) });
+    const mandar = (id, chat, m = {}) => { const b = mensagemDaUazapi("Oi", id); return fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...b, message: { ...b.message, ...m }, chat }) }); };
+    await mandar("crm-1", { wa_name: "Perfil", wa_contactName: "Salvo no Celular", phone: "+55 11 99999-8888" });
+    await espera(700);
+    const doContato = t.sb.dados.contatos[0];
+    ok("183e o nome da agenda vai para o contato da mensagem", chamadas.length === 1 && chamadas[0].mensagem.p_nome === "Salvo no Celular"
+       && chamadas[0].mensagem.p_contato === doContato?.id, JSON.stringify(chamadas));
+    await mandar("crm-2", { wa_name: "Perfil", wa_contactName: "Perfil", phone: "+55 11 99999-8888" });
+    await mandar("crm-3", { wa_name: "Perfil", wa_contactName: "", phone: "+55 11 99999-8888" });
+    await espera(700);
+    ok("…o igual ao do perfil e o vazio não vão", chamadas.length === 1, JSON.stringify(chamadas));
+    ok("…e as três mensagens entraram", t.sb.dados.mensagens.length === 3);
+    await t.parar();
+  }
+
+  // ---- 183f. a rodada do dia ----
+  {
+    const RODADA = { CRM_PROPRIO: "ligado", CRM_PRIMEIRA_MS: "200", CRM_CONFERIR_MS: "300" };
+    const ontem = new Date(Date.now() - 25 * 3600e3).toISOString();
+    for (const [frase, estado, espera_] of [
+      ["183f antes da primeira vez, a rodada não traz nada", { id: true, trazida_em: null, ultima_em: null }, 0],
+      ["…trazida há pouco, também não", { id: true, trazida_em: ontem, ultima_em: new Date().toISOString() }, 0],
+      ["…e passado um dia, traz sozinha", { id: true, trazida_em: ontem, ultima_em: ontem }, 1]]) {
+      const chamadas = [];
+      const t = await subirTudo(RODADA, { tabelas: { ...ADMIN, zorvin_crm_estado: [estado] }, rpcs: comRpc(chamadas), uazapi: { agenda: [pessoa("5511900000001", "Ana")] } });
+      await espera(900);
+      ok(frase, espera_ ? chamadas.length >= 1 && chamadas[0].p_aplicar === true && chamadas[0].p_origem === "whatsapp" : chamadas.length === 0, JSON.stringify(chamadas).slice(0, 200));
+      await t.parar();
+    }
+    const t = await subirTudo(RODADA, { tabelas: ADMIN, semTabelas: ["zorvin_crm_estado"] });
+    await espera(900);
+    ok("…sem o script rodado, o log diz qual falta e o CRM não aparece", /falta rodar sql\/crm/.test(t.registro.join("")) && !("crm" in await status(t)), t.registro.join("").slice(-300));
+    await t.parar();
+  }
+
+  // ---- 183g. as regras do banco, num Postgres de verdade ----
+  const BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BASE) {
+    if (process.env.CI) ok("183g o Postgres da prova está ligado", false, "PROVA_DATABASE_URL não foi definida");
+    else console.log("  (183g pulada: sem PROVA_DATABASE_URL.)");
+  } else {
+    const pg = (await import("pg")).default;
+    const nome = `prova_${crypto.randomBytes(5).toString("hex")}`;
+    const raiz = new pg.Client({ connectionString: BASE, ssl: false }); await raiz.connect();
+    await raiz.query(`create database ${nome}`);
+    const u = new URL(BASE); u.pathname = `/${nome}`;
+    const b = new pg.Client({ connectionString: u.toString(), ssl: false }); await b.connect();
+    try {
+      const SCRIPT = fs.readFileSync(new URL("../sql/crm/001-o-crm-do-zorvin.sql", import.meta.url), "utf8");
+      // O pedaço do Zorvin em que o script se apoia, com a regra de contatos.
+      await b.query(`do $$ declare p text; begin foreach p in array array['anon','authenticated','service_role'] loop
+          if not exists (select 1 from pg_roles where rolname = p) then execute 'create role ' || p || ' nologin'; end if; end loop; end $$;
+        grant usage on schema public to anon, authenticated, service_role;
+        alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+        alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+        create table contatos (id uuid primary key default gen_random_uuid(), numero text not null unique, nome text, nome_zorvin text);
+        create table advogados (id uuid primary key default gen_random_uuid(), ativo boolean default true);
+        insert into advogados default values;
+        alter table contatos enable row level security;
+        create policy ler on contatos for select to authenticated using (coalesce(nome, '') <> 'Escondida');
+        insert into contatos (numero, nome, nome_zorvin) values ('5511900002035','Perfil da Marina',null), ('551190002042','Perfil do Carlos',null),
+          ('5511900002091','Perfil do Renato','NOME A MAO'), ('5511900002113','Não salvo',null), ('grupo:1','Família',null);`);
+      await b.query(SCRIPT); await b.query(SCRIPT);
+      const um = async (sql, a) => (await b.query(sql, a)).rows[0];
+      const trazer = async (itens, aplicar, origem = "whatsapp") => (await um("select zorvin_crm_trazer($1::jsonb, $2, $3) r", [JSON.stringify(itens), origem, aplicar])).r;
+      const contato = (numero) => um(`select c.nome, c.nome_zorvin, p.nome_agenda, t.nome_perfil, t.pessoa_id, p.tipo, p.empresa, p.email, p.observacoes
+        from contatos c left join zorvin_crm_telefones t on t.contato_id = c.id left join zorvin_crm_pessoas p on p.id = t.pessoa_id where c.numero = $1`, [numero]);
+      const quantos = async (t) => Number((await um(`select count(*) n from ${t}`)).n);
+      ok("183g quem já existia ganha ficha, e grupo não", await quantos("zorvin_crm_telefones") === 4 && !(await contato("grupo:1")).pessoa_id);
+      const AGENDA = [{ nome: "Marina  Flores", numeros: ["5511900002035"] }, { nome: "Carlos Pintor", numeros: ["5511990002042"] },
+        { nome: "Carlos de Novo", numeros: ["551190002042"] }, { nome: "Renato", numeros: ["5511900002091"] }, { nome: "Vera", numeros: ["5511900003079"] }, { nome: " ", numeros: ["5511900003080"] }];
+      const antes = await trazer(AGENDA, false);
+      ok("…conferir conta e não muda nada", antes.novos === 1 && antes.trocam === 2 && antes.mantidos === 1 && antes.repetidos === 1 && await quantos("contatos") === 5
+         && (await contato("5511900002035")).nome === "Perfil da Marina", JSON.stringify(antes));
+      await b.query("select zorvin_crm_nome_da_mensagem((select id from contatos where numero='5511900002035'), 'Cedo demais')");
+      ok("…e antes de trazer, a mensagem também não muda", (await contato("5511900002035")).nome === "Perfil da Marina");
+      await trazer(AGENDA, true);
+      const marina = await contato("5511900002035");
+      ok("…trazer põe o nome salvo e guarda o do perfil", marina.nome === "Marina Flores" && marina.nome_perfil === "Perfil da Marina", JSON.stringify(marina));
+      ok("…casa com e sem o nono dígito, sem criar outro contato", (await contato("551190002042")).nome === "Carlos Pintor" && !(await contato("5511990002042")) && await quantos("contatos") === 6);
+      ok("…o nome escrito à mão no Zorvin fica", (await contato("5511900002091")).nome_zorvin === "NOME A MAO");
+      ok("…e quem não está na agenda continua como estava", (await contato("5511900002113")).nome === "Não salvo");
+      await b.query("insert into contatos (numero, nome) values ('5511900002035','Perfil Trocado'), ('5511900002113','Novo Perfil') on conflict (numero) do update set nome = excluded.nome");
+      const depois = await contato("5511900002035");
+      ok("…a mensagem nova não apaga o nome salvo, e atualiza o do perfil", depois.nome === "Marina Flores" && depois.nome_perfil === "Perfil Trocado"
+         && (await contato("5511900002113")).nome === "Novo Perfil", JSON.stringify(depois));
+      await b.query("select zorvin_crm_nome_da_mensagem((select id from contatos where numero='5511900002035'), 'Marina Rosas')");
+      ok("…renomeado no celular, muda na próxima mensagem", (await contato("5511900002035")).nome === "Marina Rosas");
+      await b.query("insert into advogados default values");
+      await b.query("select zorvin_crm_nome_da_mensagem((select id from contatos where numero='5511900002035'), 'Marina do Outro')");
+      ok("…com dois telefones ligados, a mensagem não fica trocando o nome", (await contato("5511900002035")).nome === "Marina Rosas");
+      await b.query("insert into contatos (numero, nome) values ('5511900004444','Chegou Agora')");
+      ok("…o contato que escreve pela primeira vez já nasce com ficha", !!(await contato("5511900004444")).pessoa_id);
+      await b.query(`update zorvin_crm_pessoas set tipo='cliente', observacoes='uma' where id=(select pessoa_id from zorvin_crm_telefones t join contatos c on c.id=t.contato_id where numero='5511900003079')`);
+      await b.query(`update zorvin_crm_pessoas set empresa='Escrita à mão', observacoes='outra' where id=(select pessoa_id from zorvin_crm_telefones t join contatos c on c.id=t.contato_id where numero='5511900004444')`);
+      await trazer([{ nome: "Vera Dentista", numeros: ["5511900003079", "5511900004444"], empresa: "Do arquivo", email: "v@x.com" }], true, "arquivo");
+      const v1 = await contato("5511900003079"), v2 = await contato("5511900004444");
+      ok("…o arquivo junta os números do mesmo cartão numa pessoa só", v1.pessoa_id === v2.pessoa_id && v2.nome === "Vera Dentista", JSON.stringify([v1, v2]));
+      ok("…sem perder o que estava escrito nas duas fichas", v1.tipo === "cliente" && v1.empresa === "Escrita à mão" && v1.email === "v@x.com" && /uma/.test(v1.observacoes) && /outra/.test(v1.observacoes), JSON.stringify(v1));
+      ok("…e nenhuma ficha sobra sem número", Number((await um("select count(*) n from zorvin_crm_pessoas p where not exists (select 1 from zorvin_crm_telefones t where t.pessoa_id = p.id)")).n) === 0);
+      // AS PERMISSÕES, no papel de quem entrou pelo painel.
+      const como = async (papel, sql) => { await b.query("begin"); try { await b.query(`set local role ${papel}`); return (await b.query(sql)).rows; } catch (e) { return { erro: e.code }; } finally { await b.query("rollback"); } };
+      const total = await quantos("zorvin_crm_pessoas");
+      ok("…quem entrou lê as fichas dos contatos que enxerga", (await como("authenticated", "select id from zorvin_crm_pessoas")).length === total);
+      await b.query("insert into contatos (numero, nome) values ('5511900009999','Escondida')");
+      ok("…e o contato que a regra esconde esconde a ficha junto", (await como("authenticated", "select id from zorvin_crm_pessoas")).length === total);
+      ok("…preenche a ficha", (await como("authenticated", "update zorvin_crm_pessoas set tipo='pessoal' where nome_agenda='Marina Rosas' returning tipo")).length === 1);
+      ok("…mas não o nome da agenda, nem as funções da ponte", (await como("authenticated", "update zorvin_crm_pessoas set nome_agenda='x'")).erro === "42501"
+         && (await como("authenticated", "select zorvin_crm_trazer('[]','whatsapp',true)")).erro === "42501"
+         && (await como("authenticated", "select zorvin_crm_nome_da_mensagem(null,'x')")).erro === "42501");
+      ok("…e quem não entrou não alcança nada", (await como("anon", "select 1 from zorvin_crm_pessoas")).erro === "42501" && (await como("anon", "select 1 from zorvin_crm_telefones")).erro === "42501");
+    } finally {
+      await b.end(); await raiz.query(`drop database if exists ${nome}`).catch(() => {}); await raiz.end();
+    }
+  }
+}
+
 // ============================================================
-// 183. O STATUS DO WHATSAPP (30/12)
+// 185. O STATUS DO WHATSAPP (30/12)
 //    Pedido do Rodrigo: ver os status dos contatos e postar os do telefone.
 //    O que se guarda: nada entra no banco nem no depósito; só vê quem alcança
 //    o telefone, e só posta quem administra (ou a equipe, com a variável); o
 //    arquivo é o de um status da lista, e não o de uma conversa; quem recebe é
 //    dito sempre; a postagem sem resposta não é tentada de novo.
 // ============================================================
-console.log("\n183. O status do WhatsApp");
+console.log("\n185. O status do WhatsApp");
 {
   const pedidos = [];
   let demora = 0, posta = { status: 200, corpo: { Id: "NOVO1", status: "Pending", debug: { selected_recipient_count: 245, discarded_recipient_count: 0 } } };
@@ -35570,10 +35799,10 @@ console.log("\n183. O status do WhatsApp");
     let t = await subirTudo({}, { tabelas: tabelas({ admin: true }) });
     try {
       let r = await chamar(t, "GET", "/status/estado");
-      ok("183a a ponte diz que tem status, e quem posta", r.corpo.ligado === true && r.corpo.posta === "admin", JSON.stringify(r.corpo));
+      ok("185a a ponte diz que tem status, e quem posta", r.corpo.ligado === true && r.corpo.posta === "admin", JSON.stringify(r.corpo));
       r = await chamar(t, "GET", "/status/l1");
       const A = (r.corpo && r.corpo.autores) || [];
-      ok("183b a lista vem por contato, o mais recente primeiro", r.status === 200 && A.length === 3 && A[0].chave === "5571900000001" && A[1].chave === "5571900000002", JSON.stringify(r.corpo));
+      ok("185b a lista vem por contato, o mais recente primeiro", r.status === 200 && A.length === 3 && A[0].chave === "5571900000001" && A[1].chave === "5571900000002", JSON.stringify(r.corpo));
       ok("…com o nome do Zorvin, e o do WhatsApp para quem não é contato", A[0] && A[0].nome === "Maria do Zorvin" && A[0].contato_id === "k1" && A[1].nome === "Loja" && !A[1].contato_id, JSON.stringify(A));
       ok("…os de cada um em ordem, com o tipo e a cor", A[0] && A[0].status.map((s) => s.id).join() === "S2,S1" && A[0].status[0].tipo === "imagem" && /^#[0-9a-f]{6}$/.test(A[0].status[1].cor || ""), JSON.stringify(A[0]));
       ok("…o de mais de 24 horas não aparece", !JSON.stringify(r.corpo).includes("VELHO"));
@@ -35581,42 +35810,42 @@ console.log("\n183. O status do WhatsApp");
       ok("…o meu vem à parte, com a hora em segundos lida certo", r.corpo.meus.length === 1 && Math.abs(new Date(r.corpo.meus[0].em).getTime() - ha(5)) < 2000, JSON.stringify(r.corpo.meus));
       ok("…e a chave da Uazapi não sai da ponte", !JSON.stringify(r.corpo).includes("tok-status"));
       await chamar(t, "GET", "/status/l1");
-      ok("183c a segunda pessoa não custa outra ida à Uazapi", idas("/message/find").length === 1, String(idas("/message/find").length));
-      ok("183d nenhum arquivo é pedido só por listar", idas("/message/download").length === 0);
+      ok("185c a segunda pessoa não custa outra ida à Uazapi", idas("/message/find").length === 1, String(idas("/message/find").length));
+      ok("185d nenhum arquivo é pedido só por listar", idas("/message/download").length === 0);
       r = await chamar(t, "POST", "/status/l1/arquivo", { id: "S2" });
       ok("…e o de quem abriu vem pelo endereço da Uazapi", r.corpo.url === "https://arquivos.mentira/S2", JSON.stringify(r));
       await chamar(t, "POST", "/status/l1/arquivo", { id: "S2" });
       ok("…pedido uma vez só", idas("/message/download").length === 1);
       r = await chamar(t, "POST", "/status/l1/arquivo", { id: "MENSAGEM-DE-CONVERSA" });
-      ok("183e o arquivo de uma mensagem que não é status é recusado", r.status === 404 && idas("/message/download").length === 1, JSON.stringify(r));
+      ok("185e o arquivo de uma mensagem que não é status é recusado", r.status === 404 && idas("/message/download").length === 1, JSON.stringify(r));
 
       r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "Olá" });
-      ok("183f sem dizer quem recebe, não posta", r.status === 400 && !idas("/send/status").length, JSON.stringify(r));
+      ok("185f sem dizer quem recebe, não posta", r.status === 400 && !idas("/send/status").length, JSON.stringify(r));
       r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "Bom dia CONFIDENCIAL", cor: 7, fonte: 2, para: "todos" });
       let env = idas("/send/status").at(-1);
-      ok("183g o texto vai com a cor e a letra, a todos", r.status === 200 && r.corpo.recebem === 245 && env.token === "tok-status" && env.corpo.type === "text" && env.corpo.background_color === 7 && env.corpo.font === 2 && !("recipients" in env.corpo), JSON.stringify({ r, env }));
+      ok("185g o texto vai com a cor e a letra, a todos", r.status === 200 && r.corpo.recebem === 245 && env.token === "tok-status" && env.corpo.type === "text" && env.corpo.background_color === 7 && env.corpo.font === 2 && !("recipients" in env.corpo), JSON.stringify({ r, env }));
       r = await chamar(t, "POST", "/status/l1", { tipo: "imagem", texto: "leg", arquivo: FOTO, para: ["+55 (71) 90000-0001", "5571900000001"] });
       env = idas("/send/status").at(-1);
-      ok("183h a foto vai na própria chamada, só a quem foi escolhido", r.status === 200 && env.corpo.type === "image" && env.corpo.file === FOTO && env.corpo.text === "leg" && JSON.stringify(env.corpo.recipients) === '["5571900000001"]', JSON.stringify(env.corpo).slice(0, 200));
+      ok("185h a foto vai na própria chamada, só a quem foi escolhido", r.status === 200 && env.corpo.type === "image" && env.corpo.file === FOTO && env.corpo.text === "leg" && JSON.stringify(env.corpo.recipients) === '["5571900000001"]', JSON.stringify(env.corpo).slice(0, 200));
       const antes = idas("/send/status").length;
       for (const [nome, c] of [["o vazio", { tipo: "texto", texto: " ", para: "todos" }], ["o comprido", { tipo: "texto", texto: "x".repeat(657), para: "todos" }],
         ["o documento no lugar da foto", { tipo: "imagem", arquivo: "data:application/pdf;base64,AAAA", para: "todos" }], ["o endereço no lugar do arquivo", { tipo: "imagem", arquivo: "https://x/y.jpg", para: "todos" }],
         ["ninguém escolhido", { tipo: "texto", texto: "a", para: [] }]]) {
         r = await chamar(t, "POST", "/status/l1", c);
-        ok(`183i ${nome} é recusado sem ir à Uazapi`, r.status === 400 && r.corpo.erro && idas("/send/status").length === antes, JSON.stringify(r));
+        ok(`185i ${nome} é recusado sem ir à Uazapi`, r.status === 400 && r.corpo.erro && idas("/send/status").length === antes, JSON.stringify(r));
       }
       demora = 400;
       const dois = await Promise.all([1, 2].map(() => chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "uma vez", para: "todos" })));
       demora = 0;
-      ok("183j dois cliques juntos são um status", idas("/send/status").length === antes + 1 && dois.map((x) => x.status).sort().join() === "200,409", JSON.stringify(dois));
+      ok("185j dois cliques juntos são um status", idas("/send/status").length === antes + 1 && dois.map((x) => x.status).sort().join() === "200,409", JSON.stringify(dois));
       posta = { status: 500, corpo: { error: "x" } };
       r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "talvez", para: "todos" });
-      ok("183k sem confirmação, diz que pode ter saído e não tenta de novo", r.status === 504 && r.corpo.talvez === true && idas("/send/status").length === antes + 2, JSON.stringify(r));
+      ok("185k sem confirmação, diz que pode ter saído e não tenta de novo", r.status === 504 && r.corpo.talvez === true && idas("/send/status").length === antes + 2, JSON.stringify(r));
       posta = { status: 400, corpo: { error: "font inválida" } };
       r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "recusado", para: "todos" });
       ok("…e a recusa diz o motivo", r.status === 502 && /font inválida/.test(r.corpo.erro) && !r.corpo.talvez, JSON.stringify(r));
       r = await chamar(t, "POST", "/status/l1/apagar", { id: "S1" });
-      ok("183l não apaga o status de um contato", r.status === 404 && !idas("/message/delete").length, JSON.stringify(r));
+      ok("185l não apaga o status de um contato", r.status === 404 && !idas("/message/delete").length, JSON.stringify(r));
       r = await chamar(t, "POST", "/status/l1/apagar", { id: "MEU1" });
       ok("…e apaga o meu", r.status === 200 && idas("/message/delete").length === 1 && idas("/message/delete")[0].corpo.id === "MEU1", JSON.stringify(r));
 
@@ -35626,10 +35855,10 @@ console.log("\n183. O status do WhatsApp");
       const w2 = await fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ EventType: "messages", owner: TELEFONE.numero, message: historico[1], chat: { wa_name: "apelido" } }) });
       await espera(300);
-      ok("183m o aviso de status é aceito e não entra no banco", w.status === 200 && w2.status === 200
+      ok("185m o aviso de status é aceito e não entra no banco", w.status === 200 && w2.status === 200
          && !(t.sb.dados.eventos_recebidos || []).length && !(t.sb.dados.conversas || []).length && !(t.sb.dados.mensagens || []).length,
          JSON.stringify([t.sb.dados.eventos_recebidos, t.sb.dados.conversas, t.sb.dados.mensagens]));
-      ok("183n o log diz quem postou, e não o que foi escrito", /postado por u1/.test(t.registro.join("")) && !/CONFIDENCIAL|SEGREDO DO STATUS|tok-status/.test(t.registro.join("")), t.registro.join("").slice(-300));
+      ok("185n o log diz quem postou, e não o que foi escrito", /postado por u1/.test(t.registro.join("")) && !/CONFIDENCIAL|SEGREDO DO STATUS|tok-status/.test(t.registro.join("")), t.registro.join("").slice(-300));
     } finally { await t.parar(); }
 
     // ---- quem atende: vê o telefone dela, e não posta ----
@@ -35637,7 +35866,7 @@ console.log("\n183. O status do WhatsApp");
     t = await subirTudo({}, { tabelas: tabelas({}, [{ id: 1, usuario_id: "u1", departamento_id: 1, telefone_id: null }]) });
     try {
       let r = await chamar(t, "GET", "/status/l1");
-      ok("183o quem atende pelo telefone vê, e a tela sabe que não posta", r.status === 200 && r.corpo.posso_postar === false, JSON.stringify(r).slice(0, 200));
+      ok("185o quem atende pelo telefone vê, e a tela sabe que não posta", r.status === 200 && r.corpo.posso_postar === false, JSON.stringify(r).slice(0, 200));
       r = await chamar(t, "GET", "/status/l2");
       ok("…o de outro departamento, não", r.status === 403, JSON.stringify(r));
       r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "oi", para: "todos" });
@@ -35650,17 +35879,17 @@ console.log("\n183. O status do WhatsApp");
     try {
       const r = await chamar(t, "POST", "/status/l1", { tipo: "texto", texto: "oi", para: "todos" });
       const o = await chamar(t, "POST", "/status/l2", { tipo: "texto", texto: "oi", para: "todos" });
-      ok("183p com STATUS_POSTAR=equipe, posta quem alcança o telefone, e só nele", r.status === 200 && o.status === 403, JSON.stringify([r, o]));
+      ok("185p com STATUS_POSTAR=equipe, posta quem alcança o telefone, e só nele", r.status === 200 && o.status === 403, JSON.stringify([r, o]));
     } finally { await t.parar(); }
 
     for (const [nome, eu, st] of [["quem não tem permissão nenhuma", {}, 403], ["quem só vê a fila restrita", { admin: true, so_encaminhadas: true }, 403], ["a conta desativada", { admin: true, ativo: false }, 403]]) {
       t = await subirTudo({}, { tabelas: tabelas(eu) });
-      try { const r = await chamar(t, "GET", "/status/l1"); ok(`183q ${nome} não vê`, r.status === st, JSON.stringify(r)); } finally { await t.parar(); }
+      try { const r = await chamar(t, "GET", "/status/l1"); ok(`185q ${nome} não vê`, r.status === st, JSON.stringify(r)); } finally { await t.parar(); }
     }
     t = await subirTudo({ STATUS: "desligado" }, { tabelas: tabelas({ admin: true }) });
     try {
       const e = await chamar(t, "GET", "/status/estado"), r = await chamar(t, "GET", "/status/l1");
-      ok("183r com STATUS=desligado, a ponte diz que não tem e recusa", e.corpo.ligado === false && r.status === 404, JSON.stringify([e, r]));
+      ok("185r com STATUS=desligado, a ponte diz que não tem e recusa", e.corpo.ligado === false && r.status === 404, JSON.stringify([e, r]));
     } finally { await t.parar(); }
   } finally { uaz.close(); }
 }
