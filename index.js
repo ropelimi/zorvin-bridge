@@ -3147,6 +3147,14 @@ app.post('/webhook', async (req, res) => {
   //  O CUSTO É UMA IDA AO BANCO antes de responder — algumas dezenas de
   //  milissegundos. É o preço de a promessa ser verdadeira.
   // ------------------------------------------------------------
+  // O STATUS NÃO ENTRA NO BANCO (30/12): nem na caixa de entrada, nem como
+  // conversa. O aviso só diz que a lista daquele telefone mudou. Ver "O STATUS
+  // DO WHATSAPP".
+  if (ehEventoDeStatus(req.body)) {
+    statusLembrados.clear();
+    return res.status(200).send('OK');
+  }
+
   const guardado = await guardarNaCaixaDeEntrada(req.body);
 
   if (guardado.recusar) {
@@ -9456,6 +9464,356 @@ app.post('/linha/:id/conectar', soAdmin(async (req) => {
   return respostaDaConexao(linha, conexao);
 }));
 
+
+// ============================================================
+//  O STATUS DO WHATSAPP — ver o dos contatos e postar o do telefone (30/12)
+//
+//  Pedido do Rodrigo: "ver os status dos contatos, e poder postar status
+//  também, igual funciona no WhatsApp Web". Vale para todos os clientes.
+//
+//  NADA DISTO PASSA PELO BANCO, e é a decisão principal. Um status dura 24
+//  horas, e foto e vídeo de todos os contatos de todos os telefones encheriam
+//  o depósito e a cota de tráfego do Supabase (a do escritório é dividida com o
+//  Vantoro). A Uazapi já guarda os status por 24 horas (`POST /message/find`,
+//  `chatid: status@broadcast`), e o arquivo sai do servidor DELA direto para o
+//  navegador (`POST /message/download` devolve `fileURL`, que vale 2 dias). A
+//  ponte só repassa a lista e o endereço; não há tabela, script nem arquivo.
+//
+//  O ARQUIVO SÓ É PEDIDO QUANDO ALGUÉM ABRE aquele status. O que se posta
+//  também não vai ao depósito: sobe na própria chamada e segue para a Uazapi.
+//
+//  QUEM VÊ é quem alcança o telefone, pela régua de `filtrarPermitidos` do
+//  painel. Quem só vê a fila restrita (094) não vê status: seria a lista de
+//  contatos que o banco esconde dela.
+//
+//  QUEM POSTA é quem administra. Um status fala em nome da empresa com todos os
+//  contatos do número. `STATUS_POSTAR=equipe` libera a quem alcança o telefone.
+//
+//  O DONO DO STATUS NÃO É AVISADO de que ele foi visto: a ponte não chama o
+//  `markread`. A documentação da Uazapi não diz se ele valeria para status.
+//
+//  O TEXTO E O NOME NÃO VÃO PARA O LOG. Vai quem postou, de qual telefone e o
+//  tipo: é o que responde "quem postou isto?".
+//
+//  `STATUS=desligado` tira o recurso inteiro (o painel esconde o ícone).
+// ============================================================
+const STATUS_DESLIGADO = /^(deslig|nao|não|off|0|false)/i.test(String(process.env.STATUS || '').trim());
+const STATUS_POSTA_A_EQUIPE = /^(equipe|todos)/i.test(String(process.env.STATUS_POSTAR || '').trim());
+const STATUS_CHAT = 'status@broadcast';
+const STATUS_DURA_MS = 24 * 60 * 60 * 1000;
+// QUANTO A LISTA DE UM TELEFONE É LEMBRADA: dez pessoas do mesmo telefone são
+// uma ida à Uazapi. O nome dos contatos dura mais, porque vem do banco.
+const STATUS_LEMBRA_MS = Number(process.env.STATUS_LEMBRA_MS) || 90 * 1000;
+const STATUS_NOMES_MS = 60 * 60 * 1000;
+const STATUS_ARQUIVO_MS = 24 * 60 * 60 * 1000;   // o endereço vale 2 dias; metade é folga
+const STATUS_MAXIMO = 1000;
+const STATUS_TEXTO_MAXIMO = 656;
+// 10 MB de arquivo são uns 13,4 MB em base64: cabe nos 15 MB do `express.json`.
+const STATUS_ARQUIVO_MAXIMO = 10 * 1024 * 1024;
+const STATUS_FONTES = [0, 1, 2, 6, 7, 8, 9, 10];
+const statusLembrados = new Map();    // linha -> { ate, promessa }
+const nomesDoStatus = new Map();      // número -> { ate, contato }
+const arquivosDoStatus = new Map();   // linha:id -> { ate, url, mime }
+const postandoStatus = new Set();     // linha com uma postagem no ar
+
+const esquecerStatusDe = (linhaId) => statusLembrados.delete(String(linhaId));
+function guardarNoMapa(mapa, chave, valor, teto = 5000) {
+  if (mapa.size >= teto) mapa.delete(mapa.keys().next().value);
+  mapa.set(chave, valor);
+}
+
+/** É um evento de status, e não uma mensagem? O status não vira conversa nem
+ *  linha no banco: ver o alto deste bloco. */
+function ehEventoDeStatus(corpo) {
+  const c = corpo && typeof corpo === 'object' ? corpo : {};
+  const evento = String(c.EventType || (typeof c.event === 'string' ? c.event : '') || '').toLowerCase();
+  if (evento === 'status_posts') return true;
+  const m = c.message && typeof c.message === 'object' ? c.message : {};
+  return m.isStatus === true || String(m.chatid || '').toLowerCase() === STATUS_CHAT;
+}
+
+/** O telefone, se ESTA pessoa o alcança — e se ela pode postar por ele. */
+async function linhaDoStatus(linhaId, usuario, { postar = false } = {}) {
+  const nega = (status, erro) => ({ falha: { status, corpo: { ok: false, erro } } });
+  if (STATUS_DESLIGADO) return nega(404, 'O status está desligado neste Zorvin.');
+  const [eu, linha] = await Promise.all([
+    supabase.from('usuarios').select('*').eq('id', usuario.id).maybeSingle(),
+    supabase.from('advogados').select('id, nome, numero, token, servidor, ativo, departamento_id').eq('id', linhaId).maybeSingle(),
+  ]);
+  // DITO AQUI, e não levantado: a frase genérica de `rotaVantoro` culparia o
+  // Vantoro, que não tem nada com isto.
+  const semBanco = (e) => {
+    console.error('Status: não consegui conferir o acesso —', e.message);
+    return nega(502, 'Não consegui conferir o seu acesso a este telefone. Tente de novo.');
+  };
+  if (eu.error) return semBanco(eu.error);
+  if (linha.error) return semBanco(linha.error);
+  if (!eu.data || eu.data.ativo === false) return nega(403, 'Esta conta foi desativada. Peça a quem administra para reativá-la.');
+  if (eu.data.so_encaminhadas === true) return nega(403, 'O status não está disponível para quem só vê as conversas passadas pela equipe.');
+  const l = linha.data;
+  if (!l || l.ativo === false) return nega(404, 'Não achei este telefone entre os ativos.');
+  const administra = eu.data.admin === true;
+  if (!administra) {
+    const { data: permissoes, error } = await supabase.from('permissoes')
+      .select('departamento_id, telefone_id').eq('usuario_id', usuario.id);
+    if (error) return semBanco(error);
+    const alcanca = (permissoes || []).some((p) => (!p.departamento_id || p.departamento_id === l.departamento_id)
+      && (!p.telefone_id || p.telefone_id === l.id));
+    if (!alcanca) return nega(403, 'Você não atende por este telefone.');
+  }
+  const podePostar = administra || STATUS_POSTA_A_EQUIPE;
+  if (postar && !podePostar) return nega(403, 'Só quem administra pode postar ou apagar status.');
+  if (!l.token || !l.servidor) return nega(409, `O telefone ${l.nome || ''} não tem a chave da Uazapi cadastrada no Zorvin.`);
+  return { linha: l, podePostar };
+}
+
+/** Uma ida à Uazapi por este telefone, com o erro já dito em português. */
+async function pedirStatusAUazapi(linha, caminho, corpo, ms = 25000) {
+  const servidor = String(linha.servidor).trim().replace(/\/+$/, '');
+  let resp;
+  try {
+    resp = await fetchComTimeout(`${servidor}${caminho}`, { method: 'POST',
+      headers: { token: linha.token, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(corpo) }, ms);
+  } catch (e) {
+    return { semResposta: true, falha: { status: 504, corpo: { ok: false, erro: 'A Uazapi não respondeu a tempo. Tente de novo em um minuto.' } } };
+  }
+  const dados = await resp.json().catch(() => null);
+  if (resp.ok) return { dados: dados || {} };
+  const cru = dados && (dados.error || dados.message);
+  const motivo = cru ? `: ${String(typeof cru === 'string' ? cru : JSON.stringify(cru)).slice(0, 160)}` : '';
+  const frase = resp.status === 401 || resp.status === 403
+    ? `A Uazapi recusou a chave do telefone ${linha.nome} (${resp.status}).`
+    : resp.status === 429 ? 'A Uazapi pediu uma pausa. Tente de novo em um minuto.'
+    : `A Uazapi respondeu ${resp.status} ao telefone ${linha.nome}${motivo}.`;
+  return { http: resp.status, falha: { status: 502, corpo: { ok: false, erro: frase } } };
+}
+
+/** O status como o painel desenha, a partir da mensagem da Uazapi. `null` para
+ *  o que não é uma publicação (reação, aviso, o apagado). */
+function lerStatus(m, agora = Date.now()) {
+  if (!m || typeof m !== 'object') return null;
+  const id = String(m.messageid || String(m.id || '').split(':').pop() || '');
+  let quando = Number(m.messageTimestamp || 0);
+  if (quando && quando < 1e12) quando *= 1000;
+  if (!id || !quando || agora - quando >= STATUS_DURA_MS) return null;
+  if (m.isGroup === true || /@g\.us$/i.test(String(m.chatid || ''))) return null;
+  const qual = String(m.messageType || '').toLowerCase();
+  if (/reaction|protocol|revoke/.test(qual)) return null;
+  const c = m.content && typeof m.content === 'object' ? m.content : {};
+  const mt = `${String(m.mediaType || '').toLowerCase()} ${qual}`;
+  const texto = String(m.text || c.text || c.caption || (typeof m.content === 'string' ? m.content : '') || '').trim();
+  const tipo = qual === 'error' || ehIndecifravel(m) ? 'fechado'
+    : /video/.test(mt) ? 'video' : /image/.test(mt) ? 'imagem' : /audio|ptt|voice/.test(mt) ? 'audio'
+    : texto ? 'texto' : 'fechado';
+  // A COR DO FUNDO vem num número só (alfa, vermelho, verde e azul).
+  const argb = Number(c.backgroundArgb || c.backgroundARGB);
+  const cor = tipo === 'texto' && Number.isFinite(argb) && argb
+    ? `#${((argb >>> 0) & 0xffffff).toString(16).padStart(6, '0')}` : null;
+  return { id, tipo, texto: tipo === 'fechado' ? '' : texto, cor, em: new Date(quando).toISOString(),
+           segundos: Number(c.seconds) || null };
+}
+
+/** O nome e o contato de cada número, do Zorvin. Só os que ainda não sei. */
+async function contatosDoStatus(numeros) {
+  const agora = Date.now();
+  const faltam = numeros.filter((n) => { const l = nomesDoStatus.get(n); return !l || l.ate < agora; });
+  for (let i = 0; i < faltam.length; i += 50) {
+    const lote = faltam.slice(i, i + 50);
+    const formas = [...new Set(lote.flatMap((n) => variantesDoNumero(n)))];
+    let r = await supabase.from('contatos').select('id, numero, nome, nome_zorvin, vantoro_nome').in('numero', formas);
+    if (r.error) r = await supabase.from('contatos').select('id, numero, nome').in('numero', formas);
+    if (r.error) { console.log('Status: não consegui ler os nomes dos contatos —', r.error.message); return; }
+    const porNumero = new Map((r.data || []).map((c) => [String(c.numero), c]));
+    for (const n of lote) {
+      const c = porNumero.get(n) || variantesDoNumero(n).map((v) => porNumero.get(v)).find(Boolean) || null;
+      guardarNoMapa(nomesDoStatus, n, { ate: agora + STATUS_NOMES_MS, contato: c });
+    }
+  }
+}
+
+async function lerStatusDaLinha(linha) {
+  const r = await pedirStatusAUazapi(linha, '/message/find', { chatid: STATUS_CHAT, limit: STATUS_MAXIMO, offset: 0 });
+  // 404 é "não há conversa de status": ninguém postou nada.
+  if (r.falha && r.http !== 404) return { falha: r.falha };
+  const d = r.dados || {};
+  const cruas = Array.isArray(d) ? d : (d.messages || d.data || d.results || []);
+  const meus = [], porAutor = new Map(), vistos = new Set();
+  for (const m of cruas) {
+    const s = lerStatus(m);
+    if (!s || vistos.has(s.id)) continue;
+    vistos.add(s.id);
+    if (m.fromMe === true) { meus.push(s); continue; }
+    const pn = String(m.sender_pn || (/@s\.whatsapp\.net$/i.test(String(m.sender || '')) ? m.sender : '') || '');
+    const numero = pn.split('@')[0].split(':')[0].replace(/\D/g, '');
+    const chave = numero || String(m.sender_lid || m.sender || '');
+    if (!chave) continue;
+    if (!porAutor.has(chave)) porAutor.set(chave, { chave, numero: numero || null, nome: '', foto: null, contato_id: null, status: [] });
+    const a = porAutor.get(chave);
+    if (!a.nome && m.senderName) a.nome = String(m.senderName).slice(0, 120);
+    if (!a.foto && /^https:\/\//.test(String(m.sender_image_preview_url || ''))) a.foto = m.sender_image_preview_url;
+    a.status.push(s);
+  }
+  const autores = [...porAutor.values()];
+  await contatosDoStatus(autores.map((a) => a.numero).filter(Boolean));
+  const emOrdem = (x, y) => (x.em < y.em ? -1 : x.em > y.em ? 1 : 0);
+  for (const a of autores) {
+    a.status.sort(emOrdem);
+    const l = a.numero && nomesDoStatus.get(a.numero);
+    const c = l && l.contato;
+    if (c) { a.contato_id = c.id; a.nome = c.vantoro_nome || c.nome_zorvin || c.nome || a.nome; }
+    if (!a.nome) a.nome = a.numero ? `+${a.numero}` : 'Contato sem nome';
+  }
+  autores.sort((x, y) => -emOrdem(x.status[x.status.length - 1], y.status[y.status.length - 1]));
+  meus.sort(emOrdem);
+  return { autores, meus };
+}
+
+function statusDaLinha(linha, { deNovo = false } = {}) {
+  const chave = String(linha.id);
+  const tem = statusLembrados.get(chave);
+  if (tem && tem.ate > Date.now() && !deNovo) return tem.promessa;
+  const promessa = lerStatusDaLinha(linha).then((r) => {
+    // A FALHA NÃO É LEMBRADA: o próximo pedido pergunta de novo.
+    if (r.falha && statusLembrados.get(chave) && statusLembrados.get(chave).promessa === promessa) statusLembrados.delete(chave);
+    return r;
+  }, (e) => { statusLembrados.delete(chave); throw e; });
+  guardarNoMapa(statusLembrados, chave, { ate: Date.now() + STATUS_LEMBRA_MS, promessa }, 200);
+  return promessa;
+}
+
+// ESTA PONTE TEM STATUS? O painel pergunta uma vez por abertura. A ponte de
+// antes não tem a rota (404), e o ícone não aparece.
+app.get('/status/estado', (req, res) => {
+  liberarCors(res);
+  res.json({ ok: true, ligado: !STATUS_DESLIGADO, posta: STATUS_POSTA_A_EQUIPE ? 'equipe' : 'admin' });
+});
+
+app.options('/status/*', (req, res) => { liberarCors(res); res.sendStatus(204); });
+app.get('/status/:linha', rotaVantoro(async (req, usuario) => {
+  const { linha, podePostar, falha } = await linhaDoStatus(req.params.linha, usuario);
+  if (falha) return falha;
+  const r = await statusDaLinha(linha, { deNovo: req.query.de_novo === '1' });
+  if (r.falha) return r.falha;
+  // O QUE VENCEU ENQUANTO A LISTA ERA LEMBRADA não sai: 24 horas são 24 horas.
+  const corte = new Date(Date.now() - STATUS_DURA_MS).toISOString();
+  const vivos = (lista) => lista.filter((s) => s.em > corte);
+  return { status: 200, corpo: { ok: true, posso_postar: podePostar,
+    telefone: { id: linha.id, nome: linha.nome, numero: linha.numero },
+    meus: vivos(r.meus),
+    autores: r.autores.map((a) => ({ ...a, status: vivos(a.status) })).filter((a) => a.status.length) } };
+}));
+
+app.post('/status/:linha/arquivo', rotaVantoro(async (req, usuario) => {
+  const { linha, falha } = await linhaDoStatus(req.params.linha, usuario);
+  if (falha) return falha;
+  const id = String((req.body && req.body.id) || '');
+  if (!id) return { status: 400, corpo: { ok: false, erro: 'Informe o status.' } };
+  // SÓ O ARQUIVO DE UM STATUS DESTA LISTA: `/message/download` baixa a mídia de
+  // qualquer mensagem do telefone, e esta porta não pode virar atalho para a
+  // conversa que o banco não deixa a pessoa ler.
+  const lista = await statusDaLinha(linha);
+  if (lista.falha) return lista.falha;
+  const e = [...lista.meus, ...lista.autores.flatMap((a) => a.status)].find((s) => s.id === id);
+  if (!e || !['imagem', 'video', 'audio'].includes(e.tipo)) {
+    return { status: 404, corpo: { ok: false, erro: 'Este status não está mais no ar.' } };
+  }
+  const chave = `${linha.id}:${id}`;
+  const tem = arquivosDoStatus.get(chave);
+  if (tem && tem.ate > Date.now()) return { status: 200, corpo: { ok: true, url: tem.url, mime: tem.mime } };
+  const r = await pedirStatusAUazapi(linha, '/message/download', { id, return_link: true, return_base64: false }, 45000);
+  if (r.falha) return r.falha;
+  const url = String(r.dados.fileURL || r.dados.fileUrl || r.dados.url || '');
+  if (!/^https?:\/\//.test(url)) {
+    return { status: 502, corpo: { ok: false, erro: 'A Uazapi não devolveu o arquivo deste status. Tente de novo.' } };
+  }
+  const mime = String(r.dados.mimetype || '').slice(0, 80) || null;
+  guardarNoMapa(arquivosDoStatus, chave, { ate: Date.now() + STATUS_ARQUIVO_MS, url, mime });
+  return { status: 200, corpo: { ok: true, url, mime } };
+}));
+
+/** O pedido do painel vira o corpo do `POST /send/status`, ou a frase do erro. */
+function corpoDoStatus(c) {
+  const tipo = String((c && c.tipo) || '');
+  const texto = String((c && c.texto) || '').trim();
+  const ruim = (erro) => ({ erro });
+  if (!['texto', 'imagem', 'video'].includes(tipo)) return ruim('Escolha texto, foto ou vídeo.');
+  if (texto.length > STATUS_TEXTO_MAXIMO) return ruim(`O texto passou de ${STATUS_TEXTO_MAXIMO} letras.`);
+  const corpo = {};
+  if (tipo === 'texto') {
+    if (!texto) return ruim('Escreva o texto do status.');
+    const cor = Number(c.cor), fonte = Number(c.fonte);
+    Object.assign(corpo, { type: 'text', text: texto,
+      background_color: Number.isInteger(cor) && cor >= 1 && cor <= 19 ? cor : 19,
+      font: STATUS_FONTES.includes(fonte) ? fonte : 0 });
+  } else {
+    const arquivo = String((c && c.arquivo) || '');
+    const cabeca = arquivo.slice(0, 80).match(/^data:((?:image|video)\/[a-z0-9.+-]+)(?:;[a-z0-9=.,+-]+)*;base64,/i);
+    if (!cabeca || cabeca[1].toLowerCase().split('/')[0] !== (tipo === 'imagem' ? 'image' : 'video')) {
+      return ruim(tipo === 'imagem' ? 'Escolha uma foto.' : 'Escolha um vídeo.');
+    }
+    if ((arquivo.length - cabeca[0].length) * 0.75 > STATUS_ARQUIVO_MAXIMO) return ruim('O arquivo passa de 10 MB. Escolha um menor.');
+    Object.assign(corpo, { type: tipo === 'imagem' ? 'image' : 'video', file: arquivo, mimetype: cabeca[1].toLowerCase() });
+    if (texto) corpo.text = texto;
+  }
+  // QUEM RECEBE É DITO SEMPRE: o pedido que esquecesse de dizer iria a todos.
+  if (c.para === 'todos') return { corpo, para: 'todos' };
+  const para = Array.isArray(c.para) ? [...new Set(c.para.map((n) => String(n).replace(/\D/g, '')).filter((n) => n.length >= 10 && n.length <= 15))] : [];
+  if (!para.length) return ruim('Escolha quem recebe o status.');
+  if (para.length > 200) return ruim('Escolha até 200 contatos por vez.');
+  corpo.recipients = para;
+  return { corpo, para: para.length };
+}
+
+app.post('/status/:linha', rotaVantoro(async (req, usuario) => {
+  const { linha, falha } = await linhaDoStatus(req.params.linha, usuario, { postar: true });
+  if (falha) return falha;
+  const p = corpoDoStatus(req.body || {});
+  if (p.erro) return { status: 400, corpo: { ok: false, erro: p.erro } };
+  // UMA POSTAGEM DE CADA VEZ POR TELEFONE: dois cliques não são dois status.
+  if (postandoStatus.has(linha.id)) {
+    return { status: 409, corpo: { ok: false, erro: 'Já há um status sendo postado por este telefone. Espere terminar.' } };
+  }
+  postandoStatus.add(linha.id);
+  try {
+    const mandar = () => pedirStatusAUazapi(linha, '/send/status', p.corpo, 90000);
+    const r = p.corpo.file ? await naVez(VAGAS_DE_ARQUIVO, mandar) : await mandar();
+    esquecerStatusDe(linha.id);
+    // SEM RESPOSTA NÃO É "NÃO FOI", e a ponte NÃO tenta de novo: o status pode
+    // ter saído, e a segunda ida seria ele duas vezes para todo mundo.
+    if (r.semResposta || (r.http && r.http >= 500)) {
+      console.log(`Status: ${linha.nome}, ${p.corpo.type}, pedido por ${usuario.id}: sem confirmação da Uazapi.`);
+      return { status: 504, corpo: { ok: false, talvez: true,
+        erro: 'A Uazapi não confirmou, e o status pode ter saído. Confira em "Meu status" ou no celular antes de postar de novo.' } };
+    }
+    if (r.falha) return r.falha;
+    const d = r.dados.debug || {};
+    const n = Number(d.selected_recipient_count ?? d.resolved_recipient_count ?? d.audience_recipient_count);
+    const ficaram = Number(d.discarded_recipient_count) || 0;
+    console.log(`Status: ${linha.nome}, ${p.corpo.type}, postado por ${usuario.id} para ${p.para === 'todos' ? 'todos os contatos' : `${p.para} escolhido(s)`}.`);
+    return { status: 200, corpo: { ok: true, id: String(r.dados.messageid || r.dados.Id || r.dados.id || '') || null,
+      recebem: Number.isFinite(n) ? n : null, ficaram_de_fora: ficaram } };
+  } finally {
+    postandoStatus.delete(linha.id);
+  }
+}));
+
+app.post('/status/:linha/apagar', rotaVantoro(async (req, usuario) => {
+  const { linha, falha } = await linhaDoStatus(req.params.linha, usuario, { postar: true });
+  if (falha) return falha;
+  const id = String((req.body && req.body.id) || '');
+  // SÓ O QUE É NOSSO E É STATUS: `/message/delete` apaga qualquer mensagem.
+  const lista = await statusDaLinha(linha, { deNovo: true });
+  if (lista.falha) return lista.falha;
+  if (!id || !lista.meus.some((s) => s.id === id)) {
+    return { status: 404, corpo: { ok: false, erro: 'Este status não está mais no ar.' } };
+  }
+  const r = await pedirStatusAUazapi(linha, '/message/delete', { id });
+  esquecerStatusDe(linha.id);
+  if (r.falha) return r.falha;
+  console.log(`Status: ${linha.nome}, apagado por ${usuario.id}.`);
+  return { status: 200, corpo: { ok: true } };
+}));
 
 // ============================================================
 //  JUNTAR DUAS CONVERSAS À MÃO

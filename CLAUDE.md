@@ -193,6 +193,11 @@ Variáveis de ambiente (no Render):
   `NUMERO_NOVO_INTERVALO_MS` (padrão 1 min), `NUMERO_NOVO_PRIMEIRA_MS` (90 s) e
   `NUMERO_NOVO_RECENTE_MIN` (30) são para a bancada. Ver "O cliente que diz
   "este é o meu número novo" (23/12)".
+- `STATUS` — `desligado` tira o status do WhatsApp (ver e postar); o ícone some
+  do painel. **Opcional: sem ela, ligado.** Ver "O status do WhatsApp (30/12)".
+- `STATUS_POSTAR` — `equipe` deixa postar e apagar status quem alcança o
+  telefone. **Opcional: sem ela, só quem administra.** `STATUS_LEMBRA_MS`
+  (padrão 90 s) é para a bancada.
 - `LEGALMAIL_TOKEN` — a senha da porta `/legalmail/documentos`, que deixa o
   LegalMail ler os documentos que o cliente mandou. **Opcional: sem ela, a
   porta recusa tudo (503).** Quem a cria é o Rodrigo, longa e aleatória, e
@@ -296,6 +301,46 @@ Prova: seção 176, num Postgres de verdade (o banco limpo; a conferência; sem 
 marca vê tudo; com a marca só a conversa da fila, a nota, a etiqueta e o
 contato dela, sem poder tirá-la da fila nem mexer nas outras; a equipe vê tudo;
 rodar de novo).
+
+## O status do WhatsApp (30/12)
+
+Pedido do Rodrigo: *"ver os status dos contatos, e poder postar status também,
+igual funciona no WhatsApp Web"*, para os três clientes.
+
+**Nada passa pelo banco nem pelo depósito, e é a decisão principal.** Um status
+dura 24 horas; copiar foto e vídeo de todos os contatos estouraria o espaço do
+plano grátis e a cota de tráfego que o escritório divide com o Vantoro. A
+Uazapi já guarda os status por 24 horas, e o navegador baixa o arquivo direto
+do servidor dela, **só quando alguém abre aquele status**. Não há tabela nem
+script. O que se posta sobe na própria chamada (até 10 MB) e segue à Uazapi.
+
+| rota | faz | quem |
+|---|---|---|
+| `GET /status/estado` | a ponte tem status? quem posta? | sem login |
+| `GET /status/:linha` | a lista, por contato (lembrada 90 s por telefone) | quem alcança o telefone |
+| `POST /status/:linha/arquivo` | o endereço da foto, do vídeo ou do áudio | idem |
+| `POST /status/:linha` | posta texto, foto ou vídeo | quem administra |
+| `POST /status/:linha/apagar` | apaga um nosso | quem administra |
+
+- **Quem só vê a fila restrita (094) não vê status**: seria a lista de contatos
+  que o banco esconde dela.
+- **O arquivo e o apagar só aceitam um id da lista de status**: as rotas da
+  Uazapi por baixo servem para qualquer mensagem do telefone.
+- **A postagem sem resposta não é tentada de novo.** O status pode ter saído, e
+  repetir seria mandá-lo duas vezes a todos. A tela manda conferir.
+- **Quem recebe é dito sempre** (`para: "todos"` ou os números). `todos` segue a
+  privacidade de status do celular, que a API não muda. A documentação avisa que
+  o WhatsApp pode barrar o envio a milhares de contatos.
+- **O dono do status não é avisado** de que ele foi visto: a ponte não chama o
+  `markread`.
+- **O webhook recusa guardar status** (`ehEventoDeStatus`): se um dia alguém
+  assinar `status_posts`, o aviso não enche a caixa de entrada nem vira conversa.
+
+**Lido na documentação da Uazapi (3.1.8), e ainda não visto no servidor de
+verdade:** se `/message/find` traz os status sem o webhook assinar
+`status_posts` (uma página diz que sim, outra que a instância os descarta); o
+formato da cor (`backgroundArgb`); se o apagar vale para todos; e se a resposta
+citando o status (`replyid`) sai com a citação. Prova: seção 183.
 
 ## Conectar o telefone pelo Zorvin — o QR Code da Uazapi (11/12)
 
