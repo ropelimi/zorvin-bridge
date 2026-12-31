@@ -254,6 +254,7 @@ telefone é posto no seu departamento ali mesmo.
 |---|---|
 | o nome da empresa, com que o Quazar se apresenta à noite | `update zorvin_copiloto set nome_do_escritorio = '…' where true;` pelo conector |
 | as ligações, se um dia forem vendidas | tirar `VITE_LIGACOES` do painel e publicá-lo de novo |
+| "Marcar como lida" valendo também no WhatsApp (o contato vê os tiques azuis) | `LIDA_NO_WHATSAPP` = `ligado` na ponte; e, na Uazapi, o evento **Conversas** (`chats`) no webhook do telefone, para o "não lida" marcado no celular aparecer no Zorvin |
 | a voz do Quazar | `ELEVENLABS_API_KEY` na ponte, e a voz escolhida em Departamentos e acessos → Quazar |
 | o manual do Quazar, do jeito da empresa | Departamentos e acessos → Quazar |
 | a resposta fora do horário e o Quazar à noite | Departamentos e acessos → Fora do horário, por departamento |

@@ -35751,6 +35751,167 @@ console.log("\n183. O CRM: os contatos salvos no celular");
 }
 
 // ============================================================
+//  184. MARCAR COMO LIDA TAMBÉM NO WHATSAPP (30/12)
+//
+//  O contato vê o resultado (os tiques azuis), então o que se prova é mais o
+//  que NÃO vai do que o que vai: desligada, com mensagem nova por ler, pelo
+//  Quazar.
+// ============================================================
+console.log("\n184. Marcar como lida também no WhatsApp");
+{
+  const LIGADA = { LIDA_NO_WHATSAPP: "ligado" };
+  const cena = (conversa = {}, contato = {}) => ({
+    contatos: [{ id: "k1", numero: "5571988887777", nome: "Contato de prova", ...contato }],
+    conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", nao_lidas: 0, ...conversa }],
+  });
+  const marcar = async (t, { corpo = { conversa_id: "c1" }, jwt = "jwt-bom" } = {}) => {
+    const r = await fetch(`http://127.0.0.1:${t.porta}/conversa/lida`, { method: "POST",
+      headers: { "Content-Type": "application/json", ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}) },
+      body: JSON.stringify(corpo) });
+    return { status: r.status, corpo: await r.json().catch(() => ({})) };
+  };
+  const status = async (t) => (await fetch(`http://127.0.0.1:${t.porta}/vantoro/status`)).json();
+  const lidas = (t) => t.uaz.recebidas.filter((r) => r.caminho === "/chat/read").map((r) => r.corpo);
+  const esperaAte = async (f, ms = 12000) => { const fim = Date.now() + ms; while (!f() && Date.now() < fim) await espera(80); return f(); };
+  const anexo = (id, extra = {}) => ({ id, conversa_id: "c1", tipo: "imagem", texto: "", status: "pendente", tentativas: 0,
+    midia_url: `https://falsa/${id}.jpg`, midia_mime: "image/jpeg", criado_em: new Date().toISOString(), ...extra });
+  const envioDe = (t, id) => (t.uaz.recebidas.find((r) => r.caminho === "/send/media" && String((r.corpo || {}).file).includes(id)) || {}).corpo;
+
+  // ---- 184a. desligada: nada muda ----
+  {
+    const t = await subirTudo({}, { tabelas: cena() });
+    ok("184a desligada, o status não anuncia", !("lida_no_whatsapp" in await status(t)));
+    const r = await marcar(t);
+    ok("e a rota não vai ao WhatsApp", r.status === 200 && r.corpo.marcou === false && !lidas(t).length, JSON.stringify(r));
+    t.sb.dados.fila_envio.push(anexo("foto-1"));
+    await esperaAte(() => envioDe(t, "foto-1"));
+    ok("e o anexo sai como sempre saiu, sem `readchat`", envioDe(t, "foto-1") && !("readchat" in envioDe(t, "foto-1")), JSON.stringify(envioDe(t, "foto-1")));
+    await t.parar();
+  }
+
+  // ---- 184b. ligada: marca, com o endereço inteiro ----
+  {
+    const t = await subirTudo(LIGADA, { tabelas: cena() });
+    ok("184b ligada, o status anuncia", (await status(t)).lida_no_whatsapp === true);
+    const r = await marcar(t);
+    ok("o WhatsApp recebe a leitura, uma vez, com o endereço inteiro", r.status === 200 && r.corpo.marcou === true
+       && JSON.stringify(lidas(t)) === JSON.stringify([{ number: "5571988887777@s.whatsapp.net", read: true }]), JSON.stringify([r, lidas(t)]));
+    const sem = await marcar(t, { jwt: null });
+    const outra = await marcar(t, { corpo: { conversa_id: "nao-existe" } });
+    const vazia = await marcar(t, { corpo: {} });
+    ok("sem login, conversa que não se alcança e pedido vazio não chegam lá", sem.status === 401 && outra.status === 404
+       && vazia.status === 400 && lidas(t).length === 1, JSON.stringify([sem, outra, vazia]));
+
+    // O ANEXO: o de gente marca, o do Quazar não.
+    t.sb.dados.fila_envio.push(anexo("foto-gente"), anexo("foto-quazar", { pelo_quazar: true }));
+    await esperaAte(() => envioDe(t, "foto-gente") && envioDe(t, "foto-quazar"));
+    ok("responder com foto marca como lida", (envioDe(t, "foto-gente") || {}).readchat === true, JSON.stringify(envioDe(t, "foto-gente")));
+    ok("e a foto do Quazar não", envioDe(t, "foto-quazar") && !envioDe(t, "foto-quazar").readchat, JSON.stringify(envioDe(t, "foto-quazar")));
+    await t.parar();
+  }
+
+  // ---- 184c. a mensagem que chegou depois do clique ----
+  {
+    const t = await subirTudo(LIGADA, { tabelas: cena({ nao_lidas: 1 }) });
+    const r = await marcar(t);
+    ok("184c com mensagem nova por ler, o contato não é avisado", r.status === 200 && r.corpo.marcou === false && !lidas(t).length, JSON.stringify(r));
+    await t.parar();
+  }
+
+  // ---- 184h. marcar como NÃO lida ----
+  {
+    const t = await subirTudo(LIGADA, { tabelas: cena({ nao_lidas: 1 }) });
+    const r = await marcar(t, { corpo: { conversa_id: "c1", lida: false } });
+    ok("184h marcar como não lida vai com `read: false`", r.corpo.marcou === true
+       && JSON.stringify(lidas(t)) === JSON.stringify([{ number: "5571988887777@s.whatsapp.net", read: false }]), JSON.stringify([r, lidas(t)]));
+    t.sb.dados.conversas[0].nao_lidas = 0;
+    const tarde = await marcar(t, { corpo: { conversa_id: "c1", lida: false } });
+    ok("e, se alguém já a marcou como lida, não vai", tarde.corpo.marcou === false && lidas(t).length === 1, JSON.stringify(tarde));
+    await t.parar();
+  }
+
+  // ---- 184i. marcada como não lida NO CELULAR ----
+  {
+    const t = await subirTudo(LIGADA, { tabelas: { ...cena(),
+      contatos: [{ id: "k1", numero: "5571988887777", nome: "Contato de prova" }, { id: "kg", numero: "grupo:120363000000000001", nome: "Grupo" }],
+      conversas: [{ id: "c1", advogado_id: TELEFONE.id, contato_id: "k1", nao_lidas: 0 }, { id: "cg", advogado_id: TELEFONE.id, contato_id: "kg", nao_lidas: 0 }] } });
+    const doCelular = async (chat = {}) => {
+      const r = await fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ EventType: "chats", owner: TELEFONE.numero, chat: { id: "r0123456789abcd", phone: "+55 71 98888-7777",
+          wa_chatid: "557188887777@s.whatsapp.net", wa_unreadCount: 1, wa_lastMsgTimestamp: Date.now() - 20 * 60000, ...chat } }) });
+      await espera(400);
+      return r.status;
+    };
+    const selo = (id = "c1") => t.sb.dados.conversas.find((c) => c.id === id).nao_lidas;
+    await doCelular({ wa_unreadCount: 0 });
+    ok("184i abrir no celular (o contador zerado) não mexe no Zorvin", selo() === 0);
+    await doCelular({ wa_unreadCount: 5 });
+    ok("nem o retrato de uma conversa com várias por ler", selo() === 0, String(selo()));
+    await doCelular({ wa_lastMsgTimestamp: Date.now() - 2000 });
+    ok("nem o que vem junto de uma mensagem que acabou de chegar", selo() === 0, String(selo()));
+    const s = await doCelular();
+    ok("marcar como não lida no celular acende o selo no Zorvin, com o número na outra forma do nono dígito", s === 200 && selo() === 1, String(selo()));
+    await doCelular({ wa_chatid: "120363000000000001@g.us", phone: "", wa_isGroup: true });
+    ok("no grupo também", selo("cg") === 1, String(selo("cg")));
+    ok("e o aviso não vai para a caixa de entrada", !t.sb.dados.eventos_recebidos.length, String(t.sb.dados.eventos_recebidos.length));
+
+    // DOIS CLIQUES SEGUIDOS no Zorvin: o "não lida" volta como aviso depois do "lida".
+    await marcar(t, { corpo: { conversa_id: "c1", lida: false } });
+    t.sb.dados.conversas[0].nao_lidas = 0;
+    await marcar(t);
+    await doCelular();
+    ok("e a marca que saiu daqui, voltando atrasada, não desfaz a seguinte", selo() === 0 && lidas(t).length === 2, JSON.stringify([selo(), lidas(t)]));
+    await t.parar();
+
+    const d = await subirTudo({}, { tabelas: cena() });
+    const r = await fetch(`http://127.0.0.1:${d.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ EventType: "chats", owner: TELEFONE.numero, chat: { wa_chatid: "5571988887777@s.whatsapp.net", wa_unreadCount: 1, wa_lastMsgTimestamp: 1 } }) });
+    await espera(400);
+    ok("desligado, nada muda", r.status === 200 && d.sb.dados.conversas[0].nao_lidas === 0);
+    await d.parar();
+  }
+
+  // ---- 184d. o grupo ----
+  {
+    const t = await subirTudo(LIGADA, { tabelas: cena({}, { numero: "grupo:120363000000000001" }) });
+    await marcar(t);
+    ok("184d no grupo vai o endereço do grupo", lidas(t).length === 1 && lidas(t)[0].number === "120363000000000001@g.us", JSON.stringify(lidas(t)));
+    await t.parar();
+  }
+
+  // ---- 184e. o nono dígito ----
+  {
+    const t = await subirTudo(LIGADA, { tabelas: cena(), uazapi: {
+      aoMarcarLida: (n) => (n.startsWith("5571988887777") ? { status: 404, corpo: { error: "Chat not found" } } : null) } });
+    const r = await marcar(t);
+    ok("184e não achou com o nono dígito: tenta sem ele, e para aí", r.corpo.marcou === true
+       && lidas(t).map((l) => l.number).join(" ") === "5571988887777@s.whatsapp.net 557188887777@s.whatsapp.net", JSON.stringify([r, lidas(t)]));
+    await t.parar();
+  }
+
+  // ---- 184f. as recusas ----
+  for (const [nome, resposta] of [["o erro da Uazapi", { status: 500, corpo: { error: "Failed" } }],
+                                  ["o OK com a recusa no corpo", { status: 200, corpo: { success: false } }]]) {
+    const t = await subirTudo(LIGADA, { tabelas: cena(), uazapi: { aoMarcarLida: () => resposta } });
+    const r = await marcar(t);
+    ok(`184f ${nome} é dito, sem insistir`, r.status === 502 && r.corpo.ok === false && lidas(t).length === 1, JSON.stringify([r, lidas(t)]));
+    ok("e a conversa continua lida no Zorvin", t.sb.dados.conversas[0].nao_lidas === 0);
+    await espera(200);
+    ok("e o log diz, sem o número do contato", /lida no WhatsApp: não consegui/.test(t.registro.join(""))
+       && !/lida no WhatsApp[^\n]*88887777/.test(t.registro.join("")));
+    await t.parar();
+  }
+
+  // ---- 184g. o telefone desativado ----
+  {
+    const t = await subirTudo(LIGADA, { tabelas: { ...cena(), advogados: [{ ...TELEFONE, ativo: false }] } });
+    const r = await marcar(t);
+    ok("184g o telefone desativado não avisa ninguém", r.status === 409 && !lidas(t).length, JSON.stringify(r));
+    await t.parar();
+  }
+}
+
+// ============================================================
 // 185. O STATUS DO WHATSAPP (30/12)
 //    Pedido do Rodrigo: ver os status dos contatos e postar os do telefone.
 //    O que se guarda: nada entra no banco nem no depósito; só vê quem alcança

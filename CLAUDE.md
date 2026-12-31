@@ -193,6 +193,11 @@ Variáveis de ambiente (no Render):
   `NUMERO_NOVO_INTERVALO_MS` (padrão 1 min), `NUMERO_NOVO_PRIMEIRA_MS` (90 s) e
   `NUMERO_NOVO_RECENTE_MIN` (30) são para a bancada. Ver "O cliente que diz
   "este é o meu número novo" (23/12)".
+- `LIDA_NO_WHATSAPP` — `ligado` faz o "Marcar como lida" do Zorvin marcar também
+  no WhatsApp (o contato vê os tiques azuis, se a confirmação de leitura do
+  aparelho estiver ligada), e a resposta com anexo passa a marcar também, como a
+  de texto já fazia. **Opcional: sem ela, tudo como antes.** Ver "Marcar como
+  lida também no WhatsApp (30/12)".
 - `STATUS` — `desligado` tira o status do WhatsApp (ver e postar); o ícone some
   do painel. **Opcional: sem ela, ligado.** Ver "O status do WhatsApp (30/12)".
 - `STATUS_POSTAR` — `equipe` deixa postar e apagar status quem alcança o
@@ -204,6 +209,33 @@ Variáveis de ambiente (no Render):
   passa direto ao LegalMail; nunca vai para o chat. `LEGALMAIL_DIAS` (padrão
   180) é a janela. Ver "O LegalMail lê os documentos do cliente (script 092,
   10/12)".
+
+## Marcar como lida também no WhatsApp (30/12)
+
+Pedido do Rodrigo: *"Quando eu marcar uma mensagem como lida no Zorvin, dá para
+fazer ela ser lida também no WhatsApp?"* E, do celular para cá: *"Apenas quando
+eu responder, não vale para conversa aberta"*, que é o que o webhook já fazia
+("RESPONDEU PELO CELULAR? ENTÃO JÁ LEU").
+
+- `POST /conversa/lida { conversa_id }`, chamada pelo painel **depois** de o
+  banco aceitar a marca. Vai a `POST /chat/read { number, read: true }` da
+  Uazapi (docs.uazapi.com, 3.1.8). `number` é o endereço inteiro:
+  `…@s.whatsapp.net`, ou `…@g.us` no grupo.
+- **Liga por cliente**, com `LIDA_NO_WHATSAPP=ligado`. O `/vantoro/status` diz
+  `lida_no_whatsapp: true`, e só aí o painel chama.
+- **A mensagem que chegou depois do clique não é dada como lida**: a ponte relê
+  `nao_lidas` antes de avisar.
+- **O 404 tenta a outra forma do nono dígito**; qualquer outra recusa para. A
+  falha não mexe na marca do Zorvin.
+- **O Quazar não marca**: o texto e o anexo dele saem sem `readchat`.
+- **"Marcar como não lida" vai também** (`lida: false` → `read: false`). O
+  contato não vê, e o tique azul já visto não volta.
+- **E do celular para cá, só o "não lida"** (`marcadaNoCelular`): precisa do
+  evento **Conversas** (`chats`) ligado no webhook da instância. Medido em
+  30/12: marcar no aparelho manda `wa_unreadCount: 1` em segundos. A régua é
+  estreita de propósito (exatamente um, sem mensagem recente, sem marca nossa
+  há 15 s), e o zero não faz nada: abrir no celular também zera. Esse evento
+  não vai para `eventos_recebidos`.
 
 ## A assinatura nos grupos e no Acordos, e o "@" nos grupos (script 093, 10/12)
 
