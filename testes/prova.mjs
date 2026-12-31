@@ -34225,12 +34225,15 @@ console.log("\n171. A comparação dos modelos (089)");
     QUAZAR_RESPONDE_PRIMEIRA_MS: "200", QUAZAR_RESPONDE_INTERVALO_MS: "400", QUAZAR_COMPARAR: "", ...extra });
   const esperaAte = async (f, ms = 8000) => { const fim = Date.now() + ms; while (!f() && Date.now() < fim) await espera(60); return f(); };
   const comparacoes = (t) => t.sb.dados.zorvin_quazar_comparacao || [];
+  // A comparação corre AO LADO do envio (compararOsModelos não é esperada), e
+  // numa máquina carregada ela chega primeiro. Espera-se as duas coisas.
+  const naFila = (t) => (t.sb.dados.fila_envio || []).length > 0;
 
   // ---- 171a. a resposta do Sonnet vai ao cliente; a do Haiku só é guardada ----
   {
     const claude = await subirClaude((m) => (/haiku/.test(m || "") ? HAIKU : SONNET));
     const t = await subirTudo(env(claude), { tabelas: tabelas(), rpcs });
-    await esperaAte(() => comparacoes(t).length === 1);
+    await esperaAte(() => comparacoes(t).length === 1 && naFila(t));
     const fila = t.sb.dados.fila_envio || [];
     ok("171a só a resposta do Sonnet vai para a fila", fila.length === 1 && /RESPOSTA-DO-SONNET/.test(fila[0].texto || "")
        && !fila.some((f) => /HAIKU/.test(f.texto || "")), JSON.stringify(fila.map((f) => f.texto)));
@@ -34256,7 +34259,7 @@ console.log("\n171. A comparação dos modelos (089)");
   {
     const claude = await subirClaude((m) => (/haiku/.test(m || "") ? { status: 500, corpo: { type: "error" } } : SONNET));
     const t = await subirTudo(env(claude), { tabelas: tabelas(), rpcs });
-    await esperaAte(() => comparacoes(t).length === 1, 12000);
+    await esperaAte(() => comparacoes(t).length === 1 && naFila(t), 12000);
     const fila = t.sb.dados.fila_envio || [];
     const c = comparacoes(t)[0] || {};
     ok("171b o Haiku que falha não segura a resposta do Sonnet", fila.length === 1 && /RESPOSTA-DO-SONNET/.test(fila[0].texto || ""));
@@ -34279,7 +34282,7 @@ console.log("\n171. A comparação dos modelos (089)");
     const claude = await subirClaude((m) => (/haiku/.test(m || "") ? HAIKU : SONNET));
     const tb = tabelas(); delete tb.zorvin_quazar_comparacao;
     const t = await subirTudo(env(claude), { tabelas: tb, rpcs, semTabelas: ["zorvin_quazar_comparacao"] });
-    await esperaAte(() => /zorvin_quazar_comparacao" não existe/.test(t.registro.join("")));
+    await esperaAte(() => /zorvin_quazar_comparacao" não existe/.test(t.registro.join("")) && naFila(t));
     ok("171d sem a tabela, a resposta sai e o log diz qual script falta", (t.sb.dados.fila_envio || []).length === 1
        && /089-a-comparacao-dos-modelos\.sql/.test(t.registro.join("")), t.registro.join("").slice(-300));
     await t.parar(); await claude.parar();
@@ -36094,6 +36097,7 @@ console.log("\n185. O status do WhatsApp");
     { ...base, messageid: "VELHO", sender_pn: "5571900000002@s.whatsapp.net", senderName: "Loja", messageType: "ImageMessage", type: "media", mediaType: "image", messageTimestamp: ha(25) },
     { ...base, messageid: "FECHADO", sender_pn: "5571900000003@s.whatsapp.net", messageType: "error", messageTimestamp: ha(4) },
     { ...base, messageid: "MEU1", fromMe: true, sender: "5567900000001@s.whatsapp.net", messageType: "ExtendedTextMessage", type: "text", text: "Aberto até as 12h", messageTimestamp: Math.floor(ha(5) / 1000) },
+    { ...base, messageid: "APAGADO", fromMe: true, status: "Deleted", messageType: "ExtendedTextMessage", type: "text", text: "JÁ SAIU DO AR", messageTimestamp: ha(1) },
   ];
   const uaz = http.createServer(async (req, res) => {
     let corpo = ""; for await (const p of req) corpo += p;
@@ -36128,6 +36132,7 @@ console.log("\n185. O status do WhatsApp");
       ok("185b a lista vem por contato, o mais recente primeiro", r.status === 200 && A.length === 3 && A[0].chave === "5571900000001" && A[1].chave === "5571900000002", JSON.stringify(r.corpo));
       ok("…com o nome do Zorvin, e o do WhatsApp para quem não é contato", A[0] && A[0].nome === "Maria do Zorvin" && A[0].contato_id === "k1" && A[1].nome === "Loja" && !A[1].contato_id, JSON.stringify(A));
       ok("…os de cada um em ordem, com o tipo e a cor", A[0] && A[0].status.map((s) => s.id).join() === "S2,S1" && A[0].status[0].tipo === "imagem" && /^#[0-9a-f]{6}$/.test(A[0].status[1].cor || ""), JSON.stringify(A[0]));
+      ok("…o apagado, que a Uazapi devolve como Deleted, não aparece", !JSON.stringify(r.corpo).includes("JÁ SAIU DO AR"));
       ok("…o de mais de 24 horas não aparece", !JSON.stringify(r.corpo).includes("VELHO"));
       ok("…o que o WhatsApp não abriu é dito como fechado", A[2] && A[2].status[0].tipo === "fechado", JSON.stringify(A[2]));
       ok("…o meu vem à parte, com a hora em segundos lida certo", r.corpo.meus.length === 1 && Math.abs(new Date(r.corpo.meus[0].em).getTime() - ha(5)) < 2000, JSON.stringify(r.corpo.meus));
@@ -36171,6 +36176,8 @@ console.log("\n185. O status do WhatsApp");
       ok("185l não apaga o status de um contato", r.status === 404 && !idas("/message/delete").length, JSON.stringify(r));
       r = await chamar(t, "POST", "/status/l1/apagar", { id: "MEU1" });
       ok("…e apaga o meu", r.status === 200 && idas("/message/delete").length === 1 && idas("/message/delete")[0].corpo.id === "MEU1", JSON.stringify(r));
+      r = await chamar(t, "GET", "/status/l1?de_novo=1");
+      ok("…e ele some da lista na hora, mesmo com a Uazapi ainda o devolvendo", r.status === 200 && r.corpo.meus.length === 0, JSON.stringify(r.corpo && r.corpo.meus));
 
       // ---- o aviso de status não vira conversa ----
       const w = await fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
