@@ -193,10 +193,10 @@ Variáveis de ambiente (no Render):
   `NUMERO_NOVO_INTERVALO_MS` (padrão 1 min), `NUMERO_NOVO_PRIMEIRA_MS` (90 s) e
   `NUMERO_NOVO_RECENTE_MIN` (30) são para a bancada. Ver "O cliente que diz
   "este é o meu número novo" (23/12)".
-- `LIDA_NO_WHATSAPP` — `ligado` faz o "Marcar como lida" do Zorvin marcar também
-  no WhatsApp (o contato vê os tiques azuis, se a confirmação de leitura do
-  aparelho estiver ligada), e a resposta com anexo passa a marcar também, como a
-  de texto já fazia. **Opcional: sem ela, tudo como antes.** Ver "Marcar como
+- `LIDA_NO_WHATSAPP` — `desligado` faz "Marcar como lida" valer só no Zorvin.
+  **Opcional: sem ela, ligado** (desde 31/12): a marca vai também ao WhatsApp (o
+  contato vê os tiques azuis, se a confirmação de leitura do aparelho estiver
+  ligada), e a resposta com anexo marca também, como a de texto. Ver "Marcar como
   lida também no WhatsApp (30/12)".
 - `STATUS` — `desligado` tira o status do WhatsApp (ver e postar); o ícone some
   do painel. **Opcional: sem ela, ligado.** Ver "O status do WhatsApp (30/12)".
@@ -221,7 +221,9 @@ eu responder, não vale para conversa aberta"*, que é o que o webhook já fazia
   banco aceitar a marca. Vai a `POST /chat/read { number, read: true }` da
   Uazapi (docs.uazapi.com, 3.1.8). `number` é o endereço inteiro:
   `…@s.whatsapp.net`, ou `…@g.us` no grupo.
-- **Liga por cliente**, com `LIDA_NO_WHATSAPP=ligado`. O `/vantoro/status` diz
+- **Ligado em todos desde 31/12**: ele testou no celular ("Funcionou tudo") e
+  disse *"Pode ligar em todos, e deixar como padrão para novos clientes
+  também"*. `LIDA_NO_WHATSAPP=desligado` tira. O `/vantoro/status` diz
   `lida_no_whatsapp: true`, e só aí o painel chama.
 - **A mensagem que chegou depois do clique não é dada como lida**: a ponte relê
   `nao_lidas` antes de avisar.
@@ -234,7 +236,8 @@ eu responder, não vale para conversa aberta"*, que é o que o webhook já fazia
   evento **Conversas** (`chats`) ligado no webhook da instância. Medido em
   30/12: marcar no aparelho manda `wa_unreadCount: 1` em segundos. A régua é
   estreita de propósito (exatamente um, sem mensagem recente, sem marca nossa
-  há 15 s), e o zero não faz nada: abrir no celular também zera. Esse evento
+  há 15 s, e não mais de cinco conversas do telefone em 10 s: o aparelho que se
+  reconecta manda várias juntas), e o zero não faz nada: abrir no celular também zera. Esse evento
   não vai para `eventos_recebidos`.
 
 ## A assinatura nos grupos e no Acordos, e o "@" nos grupos (script 093, 10/12)

@@ -219,8 +219,9 @@ que cada um vê.
 
 1. crie a instância e leia o QR Code no celular dessa linha;
 2. em **Webhook**, ponha `https://<ponte>.onrender.com/webhook`, com os eventos
-   de mensagens (`messages`), de atualização de mensagens (`messages_update`) e
-   de presença (`presence`). **Desligue** "excluir mensagens enviadas pela
+   de mensagens (`messages`), de atualização de mensagens (`messages_update`),
+   de presença (`presence`) e de conversas (`chats`: é ele que traz para o Zorvin
+   o "não lida" marcado no celular). **Desligue** "excluir mensagens enviadas pela
    API", se a Uazapi oferecer: a ponte precisa do eco para confirmar o envio.
 
 **No Zorvin**, o telefone entra no banco, porque ainda não há tela para
@@ -254,7 +255,7 @@ telefone é posto no seu departamento ali mesmo.
 |---|---|
 | o nome da empresa, com que o Quazar se apresenta à noite | `update zorvin_copiloto set nome_do_escritorio = '…' where true;` pelo conector |
 | as ligações, se um dia forem vendidas | tirar `VITE_LIGACOES` do painel e publicá-lo de novo |
-| "Marcar como lida" valendo também no WhatsApp (o contato vê os tiques azuis) | `LIDA_NO_WHATSAPP` = `ligado` na ponte; e, na Uazapi, o evento **Conversas** (`chats`) no webhook do telefone, para o "não lida" marcado no celular aparecer no Zorvin |
+| "Marcar como lida" valer só no Zorvin (já vem ligado: marca também no WhatsApp, e o contato vê os tiques azuis) | `LIDA_NO_WHATSAPP` = `desligado` na ponte |
 | a voz do Quazar | `ELEVENLABS_API_KEY` na ponte, e a voz escolhida em Departamentos e acessos → Quazar |
 | o manual do Quazar, do jeito da empresa | Departamentos e acessos → Quazar |
 | a resposta fora do horário e o Quazar à noite | Departamentos e acessos → Fora do horário, por departamento |
