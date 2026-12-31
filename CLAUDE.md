@@ -9322,6 +9322,36 @@ DELE. Fica fora de `sql/automaticos` porque aqueles rodam em todos os clientes.
 
 Prova: seção 183 da `testes/prova.mjs`.
 
+## A foto de cada número (script 102, 31/12)
+
+Pedido do Rodrigo: *"A foto do contato, por padrão deve vir com a imagem de
+perfil que já existe no WhatsApp, e nas configurações precisa ter a opção de
+fazer upload de uma nova, para ser usada apenas no sistema. Faça isso para todos
+os clientes, inclusive os novos. Para o cliente Canaverde e Aguiar, já possuem
+imagens que foram enviadas via upload, mantenha elas."* A imagem que ele mandou
+era o número conectado da Ropelimi, só com a letra: é a foto de cada número
+NOSSO (`advogados`), e não a dos clientes.
+
+- **`foto_url` é a que a tela mostra; `foto_do_whatsapp` é a nossa cópia da do
+  WhatsApp.** `foto_url` vazia ou igual à cópia: a ponte a troca quando a do
+  celular mudar. Qualquer outra: alguém a escolheu, **e a ponte nunca a toca**.
+  A foto posta à mão no banco (como as do escritório) entra nesta regra sozinha.
+- **A cópia existe porque o endereço do WhatsApp vence** em uns dez dias (o
+  `oe=` do endereço, medido nos contatos). Fica no balde `avatares`, em
+  `numeros/<id>/`.
+- **Quando:** 45 segundos depois de a ponte subir, de hora em hora, e ao abrir a
+  aba Conexão do WhatsApp (o `GET /linha/:id/conexao` leva a foto junto). O
+  número que acabou de ler o QR Code ganha a foto ali mesmo.
+- **`POST /linha/:id/foto`** guarda a enviada e **`DELETE`** volta à do WhatsApp,
+  as duas só para quem administra. Nenhuma fala com o perfil do WhatsApp.
+- O número sem foto, ou desconectado, continua com a inicial. A foto TIRADA do
+  WhatsApp não apaga a última: a resposta sem foto é igual à da Uazapi que ainda
+  não carregou o perfil.
+- **`FOTO_DO_NUMERO_MS`** e **`FOTO_DO_NUMERO_PRIMEIRA_MS`** são para a bancada.
+  Cliente novo não precisa de nada: já vem assim.
+
+Prova: seção 187 da `testes/prova.mjs`.
+
 ## As provas rodavam duas vezes, e a franquia da conta acabou
 
 **MEDIDO em 28/09**, com a página de cobrança do GitHub aberta: **2.000 de
@@ -9530,7 +9560,7 @@ Documentação: https://docs.uazapi.com/ (carrega via JS; não dá para ler com 
 
 ## Banco de dados (Supabase)
 
-- `advogados` — id, nome, numero, instancia, token, servidor, foto_url, ativo
+- `advogados` — id, nome, numero, instancia, token, servidor, foto_url, foto_do_whatsapp (102), ativo
 - `contatos` — id, numero (unique), nome, foto_url
 - `conversas` — id, advogado_id, contato_id (unique juntos), ultima_mensagem, ultima_atividade, nao_lidas; e, desde o 028, situacao ('aguardando'|'aberto'|'finalizado') e protocolo, escritos só pelos gatilhos
 - `mensagens` — id, conversa_id, origem ('contato'|'advogado'), tipo, texto, midia_url, midia_mime, id_uazapi (unique), status
