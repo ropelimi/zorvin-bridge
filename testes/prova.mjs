@@ -8045,6 +8045,61 @@ console.log("\n50. A busca pede só o que o painel usa");
     await t.parar();
   }
 
+  // ---- 52f-nome. quem administra muda o nome de uma pessoa (30/12) ----
+  {
+    const t = await subirTudo({}, { tabelas: { usuarios: EQUIPE.map((u) => ({ ...u })), permissoes: [] } });
+    const r = await pedir(t, "/permissoes/nome", { usuario_id: "u2", nome: "  Maria   da Silva " });
+    const maria = t.sb.dados.usuarios.find((u) => u.id === "u2");
+    ok("o nome é gravado, sem os espaços que sobram",
+       r.status === 200 && maria.nome === "Maria da Silva", JSON.stringify([r, maria]));
+    ok("e a resposta traz a pessoa com o nome novo",
+       r.corpo && r.corpo.usuario && r.corpo.usuario.id === "u2" && r.corpo.usuario.nome === "Maria da Silva",
+       JSON.stringify(r.corpo));
+    // O CORAÇÃO: quem nunca foi configurada continua vendo tudo. Gravar
+    // `definido` aqui tiraria dela todas as conversas, por causa de um nome.
+    ok("e o acesso dela NÃO muda (ninguém decidiu, e continua assim)",
+       maria.acesso === null && maria.admin === false && maria.ativo === true, JSON.stringify(maria));
+    ok("nem o de mais ninguém",
+       t.sb.dados.usuarios.find((u) => u.id === "u3").nome === "Ana"
+         && t.sb.dados.permissoes.length === 0, JSON.stringify(t.sb.dados.usuarios));
+
+    const eu = await pedir(t, "/permissoes/nome", { usuario_id: "u1", nome: "Rodrigo Sousa" });
+    ok("quem administra muda o próprio nome também",
+       eu.status === 200 && t.sb.dados.usuarios.find((u) => u.id === "u1").nome === "Rodrigo Sousa",
+       JSON.stringify(eu));
+
+    const vazio = await pedir(t, "/permissoes/nome", { usuario_id: "u2", nome: "   " });
+    ok("o nome em branco é recusado, com a frase",
+       vazio.status === 400 && /em branco/.test(vazio.corpo.erro || ""), JSON.stringify(vazio));
+    const longo = await pedir(t, "/permissoes/nome", { usuario_id: "u2", nome: "a".repeat(81) });
+    ok("o longo demais também", longo.status === 400, JSON.stringify(longo));
+    ok("e nenhum dos dois mexeu no banco",
+       t.sb.dados.usuarios.find((u) => u.id === "u2").nome === "Maria da Silva");
+    const ninguem = await pedir(t, "/permissoes/nome", { usuario_id: "u77", nome: "Alguém" });
+    ok("de quem não existe, 404 e não 'salvo'", ninguem.status === 404, JSON.stringify(ninguem));
+    await t.parar();
+  }
+
+  // ---- 52f-nome-b. só quem administra, e só sem Vantoro ----
+  {
+    const t = await subirTudo({}, { tabelas: { usuarios: EQUIPE.map((u) => ({ ...u, admin: false })) } });
+    const r = await pedir(t, "/permissoes/nome", { usuario_id: "u1", nome: "Outro" });
+    ok("quem não administra não muda nome nenhum, nem o próprio",
+       r.status === 403 && t.sb.dados.usuarios.find((u) => u.id === "u1").nome === "Rodrigo", JSON.stringify(r));
+    await t.parar();
+  }
+  {
+    const t = await subirTudo({}, {
+      tabelas: { usuarios: EQUIPE.map((u) => ({ ...u })) },
+      vantoro: { usuarios: [{ login: "maria", nome: "Maria", email: "maria@x", admin: false, zorvin_definido: true }] },
+    });
+    const r = await pedir(t, "/permissoes/nome", { usuario_id: "u2", nome: "Outra" });
+    ok("com Vantoro, o nome continua sendo o de lá",
+       r.status === 400 && /cadastro de lá/.test(r.corpo.erro || "")
+         && t.sb.dados.usuarios.find((u) => u.id === "u2").nome === "Maria", JSON.stringify(r));
+    await t.parar();
+  }
+
   // ---- 52f-bis. conta desativada não administra mais ----
   {
     // A porta da ponte conferia só `admin`; a do BANCO (`zorvin_admin()`)

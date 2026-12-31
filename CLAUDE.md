@@ -2286,6 +2286,12 @@ entrar no primeiro dia. A linha de `usuarios` é escrita **aqui também**, e nã
 desconfiança do gatilho do 001: ele desiste em silêncio de propósito, e a pessoa
 sem linha ficaria fora da lista da tela que acabou de cadastrá-la.
 
+`POST /permissoes/nome` muda o nome de uma pessoa (30/12): só quem administra, e
+só sem Vantoro (com ele, `usuarios.nome` é reescrito a cada entrada). É uma rota
+própria porque `/permissoes/atendente` grava `acesso.definido = true` em toda
+gravação, e mudar o nome por ela tiraria o acesso de quem ninguém configurou. O
+nome da conta de entrada acompanha (`alinharNomeDaConta`).
+
 Prova: seção 52.
 
 ## As palavras da casa
