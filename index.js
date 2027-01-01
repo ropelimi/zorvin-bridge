@@ -9828,7 +9828,7 @@ app.delete('/linha/:id/foto', soAdmin(async (req, usuario) => {
 //  QUEM POSTA é quem administra. Um status fala em nome da empresa com todos os
 //  contatos do número. `STATUS_POSTAR=equipe` libera a quem alcança o telefone.
 //
-//  O VISTO VALE NOS DOIS LADOS ONDE SE LIGA (01/01): ver "O VISTO DO STATUS",
+//  O VISTO VALE NOS DOIS LADOS (01/01), e desliga-se por empresa: ver "O VISTO DO STATUS",
 //  logo abaixo de `statusDaLinha`. Desligado, o dono do status não é avisado.
 //
 //  O TEXTO E O NOME NÃO VÃO PARA O LOG. Vai quem postou, de qual telefone e o
@@ -10045,8 +10045,9 @@ function statusDaLinha(linha, { deNovo = false } = {}) {
 //  nome do número em "visto por" (se a confirmação de leitura do aparelho
 //  estiver ligada; desligada, o WhatsApp não conta a ele).
 //
-//  SÓ ONDE SE LIGA: `zorvin_palavras.status_visto_no_whatsapp` (script 103).
-//  Desligado, tudo fica como antes: o visto mora no navegador de cada um.
+//  LIGADO EM TODOS ("Publicar, visto nos três"), e desliga-se por empresa:
+//  `zorvin_palavras.status_visto_no_whatsapp = false` (script 103). Desligado,
+//  fica como antes: o visto mora no navegador de cada um.
 //
 //  DO ZORVIN PARA O WHATSAPP: `POST /message/markread` com o id do status.
 //  DO WHATSAPP PARA O ZORVIN, dois caminhos, porque a documentação (3.1.8) não

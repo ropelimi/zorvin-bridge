@@ -412,7 +412,7 @@ script. O que se posta sobe na própria chamada (até 10 MB) e segue à Uazapi.
 - **Quem recebe é dito sempre** (`para: "todos"` ou os números). `todos` segue a
   privacidade de status do celular, que a API não muda. A documentação avisa que
   o WhatsApp pode barrar o envio a milhares de contatos.
-- **O visto vale nos dois lados onde se liga** (script 103): ver logo abaixo.
+- **O visto vale nos dois lados** (script 103): ver logo abaixo.
   Desligado, o dono do status não é avisado de que ele foi visto.
 - **O webhook recusa guardar status** (`ehEventoDeStatus`): se um dia alguém
   assinar `status_posts`, o aviso não enche a caixa de entrada nem vira conversa.
@@ -432,9 +432,10 @@ cor (`backgroundArgb`), postar foto e vídeo, e se a resposta citando o status
 Pedido do Rodrigo: *"quando eu ver uma atualização de status no Zorvin, precisa
 marcar como vista no WhatsApp, e vice e versa."*
 
-- **Liga-se por empresa**, e nasce desligado: `update zorvin_palavras set
-  status_visto_no_whatsapp = true where true;`. A ponte relê em um minuto.
-  Ligado, o contato passa a ver que o número viu o status dele.
+- **Ligado nos três e nos clientes novos** (*"Publicar, visto nos três"*): o
+  contato vê que o número viu o status dele. Desliga-se por empresa: `update
+  zorvin_palavras set status_visto_no_whatsapp = false where true;`. A ponte
+  relê em um minuto.
 - **O visto é do número, e não da pessoa**, como no WhatsApp: o que um atendente
   viu está visto para os colegas. Fica em `zorvin_status_vistos` (telefone, id e
   hora; nada do contato), porque a memória da ponte some a cada publicação.

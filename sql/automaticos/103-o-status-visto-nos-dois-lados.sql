@@ -13,9 +13,9 @@
 --     Só a ponte alcança: RLS ligada, sem política, e a herança tirada.
 --
 --  2. `zorvin_palavras.status_visto_no_whatsapp`: a empresa quer? NASCE
---     DESLIGADA, porque ligada o contato passa a ver que o número viu o status
---     dele. Liga-se com:
---       update zorvin_palavras set status_visto_no_whatsapp = true where true;
+--     LIGADA, nos três clientes e nos novos ("Publicar, visto nos três"): o
+--     contato passa a ver que o número viu o status dele. Desliga-se com:
+--       update zorvin_palavras set status_visto_no_whatsapp = false where true;
 --     A ponte relê em um minuto.
 --
 --  Rode de novo sem medo: a escolha de cada empresa não muda.
@@ -42,7 +42,7 @@ begin
   revoke all on table public.zorvin_status_vistos from anon, authenticated, public;
   grant select, insert, update, delete on table public.zorvin_status_vistos to service_role;
 
-  alter table public.zorvin_palavras add column if not exists status_visto_no_whatsapp boolean not null default false;
+  alter table public.zorvin_palavras add column if not exists status_visto_no_whatsapp boolean not null default true;
 
   insert into zorvin_conferencia_103
   select 'a tabela dos vistos existe, com a RLS ligada',

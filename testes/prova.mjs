@@ -36546,7 +36546,7 @@ console.log("\n187. A foto de cada número");
 // 188. O STATUS VISTO VALE NO ZORVIN E NO WHATSAPP (103, 01/01)
 //    Pedido do Rodrigo: "quando eu ver uma atualização de status no Zorvin,
 //    precisa marcar como vista no WhatsApp, e vice e versa." O que se guarda:
-//    - desligado (como nasce), nada vai à Uazapi e a lista não fala de visto;
+//    - desligado, nada vai à Uazapi e a lista não fala de visto;
 //    - ligado, o visto no Zorvin vai ao WhatsApp uma vez, vale para os colegas
 //      do número e sobrevive ao reinício da ponte;
 //    - só status de contato da lista: nunca uma mensagem, o nosso, ou o que o
@@ -36594,7 +36594,7 @@ console.log("\n188. O status visto vale no Zorvin e no WhatsApp");
       event: { Chat: "status@broadcast", chatid: "status@broadcast", IsFromMe: true, IsGroup: false, Type: "Read", MessageIDs: [], Timestamp: 1, ...evento } }) });
   const RAPIDO = { STATUS_VISTO_TENTATIVAS_MS: "0,100,100", STATUS_VISTO_RELE_MS: "1" };
   try {
-    // ---- desligado, como nasce ----
+    // ---- desligado ----
     let t = await subirTudo(RAPIDO, { tabelas: tabelas(false) });
     try {
       let r = await chamar(t, "GET", "/status/l1");
@@ -36687,9 +36687,9 @@ console.log("\n188. O status visto vale no Zorvin e no WhatsApp");
       await c.query(`alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
         create table zorvin_palavras (id boolean primary key default true); insert into zorvin_palavras values (true)`);
       const conf = await rodar();
-      ok("188n a tabela nasce fechada, e a chave, desligada", conf["a tabela dos vistos existe, com a RLS ligada"] === "sim" && conf["quem entra não lê a tabela"] === "sim" && conf["o visto vale também no WhatsApp"] === "desligado nesta empresa", JSON.stringify(conf));
-      await c.query("update zorvin_palavras set status_visto_no_whatsapp = true where true");
-      ok("188o rodar de novo não muda a escolha da empresa", (await rodar())["o visto vale também no WhatsApp"] === "sim");
+      ok("188n a tabela nasce fechada, e a chave, ligada", conf["a tabela dos vistos existe, com a RLS ligada"] === "sim" && conf["quem entra não lê a tabela"] === "sim" && conf["o visto vale também no WhatsApp"] === "sim", JSON.stringify(conf));
+      await c.query("update zorvin_palavras set status_visto_no_whatsapp = false where true");
+      ok("188o rodar de novo não muda a escolha da empresa", (await rodar())["o visto vale também no WhatsApp"] === "desligado nesta empresa");
     } finally {
       if (c) await c.end().catch(() => {});
       await raiz.query(`drop database if exists ${nome} with (force)`).catch(() => {});
