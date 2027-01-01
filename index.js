@@ -3158,6 +3158,14 @@ app.post('/webhook', async (req, res) => {
     return res.status(200).send('OK');
   }
 
+  // O AVISO DE LEITURA DE UM STATUS (01/01) também não: ver "O VISTO DO STATUS".
+  const leitura = lerVistoDeStatus(req.body);
+  if (leitura) {
+    res.status(200).send('OK');
+    vistoNoCelular(req.body, leitura.vistos).catch((e) => console.log('Status visto no celular:', (e && e.message) || e));
+    return;
+  }
+
   // O AVISO DE CONVERSA MARCADA NO CELULAR (30/12) não passa pela caixa: não é
   // mensagem de cliente, a linha inteira do contato vem nele, e perdê-lo só
   // deixa um selo por acender. Só o telefone inscrito em `chats` o manda.
@@ -9820,8 +9828,8 @@ app.delete('/linha/:id/foto', soAdmin(async (req, usuario) => {
 //  QUEM POSTA é quem administra. Um status fala em nome da empresa com todos os
 //  contatos do número. `STATUS_POSTAR=equipe` libera a quem alcança o telefone.
 //
-//  O DONO DO STATUS NÃO É AVISADO de que ele foi visto: a ponte não chama o
-//  `markread`. A documentação da Uazapi não diz se ele valeria para status.
+//  O VISTO VALE NOS DOIS LADOS ONDE SE LIGA (01/01): ver "O VISTO DO STATUS",
+//  logo abaixo de `statusDaLinha`. Desligado, o dono do status não é avisado.
 //
 //  O TEXTO E O NOME NÃO VÃO PARA O LOG. Vai quem postou, de qual telefone e o
 //  tipo: é o que responde "quem postou isto?".
@@ -9847,6 +9855,7 @@ const nomesDoStatus = new Map();      // número -> { ate, contato }
 const arquivosDoStatus = new Map();   // linha:id -> { ate, url, mime }
 const postandoStatus = new Set();     // linha com uma postagem no ar
 const statusApagados = new Map();     // linha:id -> quando foi apagado por aqui
+const statusVistos = new Map();       // linha -> Promise<Map(id -> quando)>
 
 const esquecerStatusDe = (linhaId) => statusLembrados.delete(String(linhaId));
 function guardarNoMapa(mapa, chave, valor, teto = 5000) {
@@ -9946,8 +9955,10 @@ function lerStatus(m, agora = Date.now()) {
   const argb = Number(c.backgroundArgb || c.backgroundARGB);
   const cor = tipo === 'texto' && Number.isFinite(argb) && argb
     ? `#${((argb >>> 0) & 0xffffff).toString(16).padStart(6, '0')}` : null;
+  // `lido`: A UAZAPI MARCOU ESTE COMO LIDO, o que só acontece com o que este
+  // número já viu (o que chega vem com `status` vazio). Não sai da ponte.
   return { id, tipo, texto: tipo === 'fechado' ? '' : texto, cor, em: new Date(quando).toISOString(),
-           segundos: Number(c.seconds) || null };
+           segundos: Number(c.seconds) || null, lido: m.fromMe !== true && /^(read|played)$/i.test(String(m.status || '')) };
 }
 
 /** O nome e o contato de cada número, do Zorvin. Só os que ainda não sei. */
@@ -9975,8 +9986,13 @@ async function lerStatusDaLinha(linha) {
   const d = r.dados || {};
   const cruas = Array.isArray(d) ? d : (d.messages || d.data || d.results || []);
   const meus = [], porAutor = new Map(), vistos = new Set();
+  vistoMedido.situacoes = {};
   for (const m of cruas) {
     const s = lerStatus(m);
+    if (s && m.fromMe !== true) {
+      const sit = /^[a-z]{1,12}$/i.test(String(m.status || '')) ? String(m.status) : 'vazio';
+      vistoMedido.situacoes[sit] = (vistoMedido.situacoes[sit] || 0) + 1;
+    }
     if (!s || vistos.has(s.id) || statusApagados.has(`${linha.id}:${s.id}`)) continue;
     vistos.add(s.id);
     if (m.fromMe === true) { meus.push(s); continue; }
@@ -10018,11 +10034,141 @@ function statusDaLinha(linha, { deNovo = false } = {}) {
   return promessa;
 }
 
+// ============================================================
+//  O VISTO DO STATUS — nos dois sentidos (01/01)
+//
+//  Pedido do Rodrigo: "quando eu ver uma atualização de status no Zorvin,
+//  precisa marcar como vista no WhatsApp, e vice e versa."
+//
+//  É POR NÚMERO, E NÃO POR PESSOA, como no WhatsApp: o que um atendente viu
+//  está visto para todos os que atendem por aquele número, e o contato vê o
+//  nome do número em "visto por" (se a confirmação de leitura do aparelho
+//  estiver ligada; desligada, o WhatsApp não conta a ele).
+//
+//  SÓ ONDE SE LIGA: `zorvin_palavras.status_visto_no_whatsapp` (script 103).
+//  Desligado, tudo fica como antes: o visto mora no navegador de cada um.
+//
+//  DO ZORVIN PARA O WHATSAPP: `POST /message/markread` com o id do status.
+//  DO WHATSAPP PARA O ZORVIN, dois caminhos, porque a documentação (3.1.8) não
+//  diz se algum vale para status: o `messages_update` de leitura feito por nós
+//  em `status@broadcast`, e o `status: "Read"` na lista. Os contadores de
+//  `/status/estado` dizem por qual deles chegou (só números).
+//
+//  O QUE FOI VISTO FICA NO BANCO (id do status, telefone e hora, nada do
+//  contato): a ponte reinicia a cada publicação, e a memória dela iria junto.
+//  Lido uma vez por telefone a cada vez que ela sobe, e apagado em dois dias.
+// ============================================================
+const VISTOS_DO_STATUS = 'zorvin_status_vistos';
+const STATUS_VISTO_TENTATIVAS_MS = String(process.env.STATUS_VISTO_TENTATIVAS_MS || '0,5000,30000').split(',').map(Number);
+const STATUS_VISTO_RELE_MS = Number(process.env.STATUS_VISTO_RELE_MS) || 60 * 1000;
+const vistoMedido = { pelo_zorvin: 0, recusados: 0, pelo_aviso: 0, situacoes: {} };
+let vistoLigado = { ate: 0, vale: false };
+
+/** O visto vale nos dois lados nesta empresa? Lido do banco, lembrado um minuto. */
+async function statusVistoLigado() {
+  if (vistoLigado.ate > Date.now()) return vistoLigado.vale;
+  const { data, error } = await supabase.from('zorvin_palavras').select('status_visto_no_whatsapp').limit(1);
+  // SEM A COLUNA (o script 103 por rodar) OU SEM O BANCO: fica como estava. Um
+  // soluço do banco não pode ligar nem desligar o aviso ao contato.
+  if (!error) vistoLigado.vale = Boolean(data && data[0] && data[0].status_visto_no_whatsapp === true);
+  vistoLigado.ate = Date.now() + STATUS_VISTO_RELE_MS;
+  return vistoLigado.vale;
+}
+
+/** O que este telefone já viu: Map(id -> quando). */
+function vistosDaLinha(linhaId) {
+  const chave = String(linhaId);
+  if (statusVistos.has(chave)) return statusVistos.get(chave);
+  const promessa = (async () => {
+    const vistos = new Map();
+    const desde = new Date(Date.now() - STATUS_DURA_MS).toISOString();
+    for (let de = 0; ; de += 1000) {
+      const { data, error } = await supabase.from(VISTOS_DO_STATUS).select('status_id, visto_em')
+        .eq('telefone_id', chave).gte('visto_em', desde).order('visto_em', { ascending: false }).range(de, de + 999);
+      if (error) {
+        // SEM O BANCO, VALE A MEMÓRIA DESTA PONTE, e a próxima pergunta tenta ler.
+        console.log('Status: não consegui ler o que já foi visto —', error.message);
+        vistos.semBanco = true;
+        break;
+      }
+      for (const l of data || []) vistos.set(String(l.status_id), new Date(l.visto_em).getTime());
+      if (!data || data.length < 1000) break;
+    }
+    if (!vistos.semBanco) {
+      const velhos = new Date(Date.now() - 2 * STATUS_DURA_MS).toISOString();
+      supabase.from(VISTOS_DO_STATUS).delete().eq('telefone_id', chave).lt('visto_em', velhos)
+        .then(({ error }) => { if (error) console.log('Status: não consegui limpar os vistos antigos —', error.message); }, () => {});
+    }
+    return vistos;
+  })();
+  statusVistos.set(chave, promessa);
+  promessa.then((v) => {
+    if (v.semBanco) setTimeout(() => { if (statusVistos.get(chave) === promessa) statusVistos.delete(chave); }, 30000).unref();
+  }, () => statusVistos.delete(chave));
+  return promessa;
+}
+
+async function guardarVistos(linhaId, ids) {
+  if (!ids.length) return;
+  const visto_em = new Date().toISOString();
+  const { error } = await supabase.from(VISTOS_DO_STATUS)
+    .upsert(ids.map((status_id) => ({ telefone_id: String(linhaId), status_id, visto_em })), { onConflict: 'telefone_id,status_id' });
+  if (error) console.log('Status: não consegui guardar o que foi visto —', error.message);
+}
+
+/** Conta ao WhatsApp que este número viu. Marcar duas vezes não faz mal, então
+ *  a falha é tentada de novo. Esgotadas as tentativas, o status volta a "não
+ *  visto" aqui: o Zorvin não pode dizer visto o que o celular mostra por ver. */
+async function contarAoWhatsapp(linha, ids) {
+  let faltam = ids, motivo = '';
+  for (const espera of STATUS_VISTO_TENTATIVAS_MS) {
+    if (espera) await new Promise((r) => setTimeout(r, espera));
+    const r = await pedirStatusAUazapi(linha, '/message/markread', { id: faltam });
+    if (r.falha) { motivo = r.falha.corpo.erro; if (r.http === 401 || r.http === 403) break; continue; }
+    const recusados = new Set((Array.isArray(r.dados.results) ? r.dados.results : [])
+      .filter((x) => x && String(x.status).toLowerCase() === 'error').map((x) => String(x.message_id || '').split(':').pop()));
+    const foram = faltam.filter((id) => !recusados.has(id));
+    vistoMedido.pelo_zorvin += foram.length;
+    await guardarVistos(linha.id, foram);
+    faltam = faltam.filter((id) => recusados.has(id));
+    if (!faltam.length) return;
+    motivo = 'a Uazapi recusou o status';
+  }
+  vistoMedido.recusados += faltam.length;
+  const vistos = await vistosDaLinha(linha.id);
+  for (const id of faltam) vistos.delete(id);
+  console.log(`Status: ${linha.nome}, ${faltam.length} visto(s) no Zorvin não foram marcados no WhatsApp: ${motivo}`);
+}
+
+/** O aviso de leitura de um status? `{ vistos }` com os ids que ESTE número viu
+ *  (vazio para a entrega e para quem viu o nosso), ou `null` se é outra coisa. */
+function lerVistoDeStatus(corpo) {
+  const c = corpo && typeof corpo === 'object' ? corpo : {};
+  const ev = c.event && typeof c.event === 'object' ? c.event : null;
+  if (!ev || !/^messages?[_.]update$/i.test(String(c.EventType || ''))) return null;
+  if (![ev.Chat, ev.chatid].some((x) => String(x || '').toLowerCase() === STATUS_CHAT)) return null;
+  const leu = ev.IsFromMe === true && /^(read|played)/i.test(String(c.state || ev.Type || ''));
+  return { vistos: leu && Array.isArray(ev.MessageIDs) ? ev.MessageIDs.map((x) => String(x).split(':').pop()).filter(Boolean).slice(0, 200) : [] };
+}
+
+async function vistoNoCelular(corpo, ids) {
+  if (!ids.length || !corpo.token || !(await statusVistoLigado())) return;
+  const { data, error } = await supabase.from('advogados').select('id').eq('token', corpo.token);
+  if (error) throw new Error(error.message);
+  for (const l of data || []) {
+    const vistos = await vistosDaLinha(l.id);
+    const novos = ids.filter((id) => !vistos.has(id));
+    for (const id of novos) vistos.set(id, Date.now());
+    vistoMedido.pelo_aviso += novos.length;
+    await guardarVistos(l.id, novos);
+  }
+}
+
 // ESTA PONTE TEM STATUS? O painel pergunta uma vez por abertura. A ponte de
 // antes não tem a rota (404), e o ícone não aparece.
 app.get('/status/estado', (req, res) => {
   liberarCors(res);
-  res.json({ ok: true, ligado: !STATUS_DESLIGADO, posta: STATUS_POSTA_A_EQUIPE ? 'equipe' : 'admin' });
+  res.json({ ok: true, ligado: !STATUS_DESLIGADO, posta: STATUS_POSTA_A_EQUIPE ? 'equipe' : 'admin', visto: vistoMedido });
 });
 
 app.options('/status/*', (req, res) => { liberarCors(res); res.sendStatus(204); });
@@ -10033,11 +10179,34 @@ app.get('/status/:linha', rotaVantoro(async (req, usuario) => {
   if (r.falha) return r.falha;
   // O QUE VENCEU ENQUANTO A LISTA ERA LEMBRADA não sai: 24 horas são 24 horas.
   const corte = new Date(Date.now() - STATUS_DURA_MS).toISOString();
-  const vivos = (lista) => lista.filter((s) => s.em > corte);
-  return { status: 200, corpo: { ok: true, posso_postar: podePostar,
+  const nosDois = await statusVistoLigado();
+  const vistos = nosDois ? await vistosDaLinha(linha.id) : null;
+  const vivos = (lista) => lista.filter((s) => s.em > corte)
+    .map(({ lido, ...s }) => (nosDois && (lido || vistos.has(s.id)) ? { ...s, visto: true } : s));
+  return { status: 200, corpo: { ok: true, posso_postar: podePostar, visto_no_whatsapp: nosDois,
     telefone: { id: linha.id, nome: linha.nome, numero: linha.numero },
     meus: vivos(r.meus),
     autores: r.autores.map((a) => ({ ...a, status: vivos(a.status) })).filter((a) => a.status.length) } };
+}));
+
+// VISTO NO ZORVIN. Responde antes de a Uazapi confirmar: quem está vendo não
+// espera por isso, e a falha é tentada de novo por aqui.
+app.post('/status/:linha/visto', rotaVantoro(async (req, usuario) => {
+  const { linha, falha } = await linhaDoStatus(req.params.linha, usuario);
+  if (falha) return falha;
+  if (!(await statusVistoLigado())) return { status: 200, corpo: { ok: true, marcou: 0 } };
+  const pedidos = new Set((Array.isArray(req.body && req.body.ids) ? req.body.ids : []).map(String).slice(0, 100));
+  // SÓ STATUS DE CONTATO DESTA LISTA: `/message/markread` marca qualquer
+  // mensagem, e esta porta não pode dar tique azul numa conversa. E o que o
+  // WhatsApp não entregou (`fechado`) ninguém viu.
+  const lista = await statusDaLinha(linha);
+  if (lista.falha) return lista.falha;
+  const vistos = await vistosDaLinha(linha.id);
+  const novos = lista.autores.flatMap((a) => a.status)
+    .filter((s) => pedidos.has(s.id) && s.tipo !== 'fechado' && !s.lido && !vistos.has(s.id)).map((s) => s.id);
+  for (const id of novos) vistos.set(id, Date.now());
+  if (novos.length) contarAoWhatsapp(linha, novos).catch((e) => console.log('Status: o visto falhou —', e.message));
+  return { status: 200, corpo: { ok: true, marcou: novos.length } };
 }));
 
 app.post('/status/:linha/arquivo', rotaVantoro(async (req, usuario) => {
