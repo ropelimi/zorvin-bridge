@@ -17096,8 +17096,12 @@ setInterval(() => { atualizarQuemPedeAtencao().catch(() => {}); }, ATENCAO_INTER
 //  `zorvin_etiquetas_do_vantoro`, que troca as etiquetas das conversas de uma
 //  vez. Quem decide qual conversa recebe qual etiqueta é o banco (075).
 //
-//  - De 30 em 30 minutos, a primeira um minuto depois de subir. A idade vem do
-//    banco: numa publicação, a outra ponte pode ter trocado há pouco.
+//  - NA HORA, DESDE 01/01/2027: o Vantoro avisa quem mudou, e só ele
+//    (`POST /vantoro/etiquetas-mudaram`, logo abaixo). A lista inteira virou a
+//    CONFERÊNCIA, de hora em hora: pega a procuração que venceu, o repasse e o
+//    que o aviso perdeu. A primeira, um minuto depois de subir. A idade é a da
+//    lista na memória e, sem ela, a do banco: numa publicação, a outra ponte
+//    pode ter trocado há pouco.
 //  - A FALHA NÃO APAGA NADA: as etiquetas de antes ficam. A lista que encolhe
 //    pela metade de uma vez é recusada pelo banco.
 //  - O Vantoro de antes (404) é dito uma vez por hora; em pausa (429), espera.
@@ -17106,9 +17110,23 @@ setInterval(() => { atualizarQuemPedeAtencao().catch(() => {}); }, ATENCAO_INTER
 //  - SEM VANTORO, não faz nada: não há o que dizer.
 //  - NO LOG, SÓ NÚMEROS (e o nome das etiquetas), e só quando algo mudou.
 // ============================================================
-const ETIQUETAS_INTERVALO_MS = Number(process.env.ETIQUETAS_INTERVALO_MS) || 30 * 60 * 1000;
+const ETIQUETAS_INTERVALO_MS = Number(process.env.ETIQUETAS_INTERVALO_MS) || 60 * 60 * 1000;
 const ETIQUETAS_PRIMEIRA_MS = Number(process.env.ETIQUETAS_PRIMEIRA_MS) || 60 * 1000;
+// O aviso na hora: quanto se junta antes de trocar, e de quanto em quanto, no
+// máximo, a lista inteira é pedida fora de hora.
+const ETIQUETAS_JUNTAR_MS = Number(process.env.ETIQUETAS_JUNTAR_MS) || 500;
+const ETIQUETAS_TUDO_MS = Number(process.env.ETIQUETAS_TUDO_MS) || 5 * 60 * 1000;
 let etiquetasRodando = false;
+// A última lista inteira, com os avisos já postos nela. A TROCA PRECISA DE TODO
+// MUNDO: um telefone pode estar em dois cadastros, e a etiqueta só entra na
+// conversa se os dois a têm. Por isso o aviso de um cliente troca a linha dele
+// aqui, e o banco recebe a lista completa, como sempre.
+let etiquetasLista = null;                 // { clientes: Map(id → linha), repasseOk, em }
+const etiquetasAvisadas = new Map();       // id → { linha }: avisos ainda não trocados
+const etiquetasQuando = new Map();         // id → a hora do último aviso dele que entrou
+let etiquetasRelogio = null;
+let etiquetasPedirTudo = false;
+let etiquetasTentativas = 0;
 let etiquetasSemOScript = false;
 let etiquetasUltimaFalha = { texto: '', em: 0 };
 
@@ -17119,7 +17137,61 @@ function avisarFalhaDasEtiquetas(texto) {
   console.warn(`etiquetas do Vantoro: ${texto}`);
 }
 
-async function etiquetarPeloVantoro({ agora = new Date() } = {}) {
+// Troca no banco, e diz no log só o que mudou. `true` se trocou.
+async function trocarEtiquetas(clientes, repasseOk) {
+  let { data, error } = await supabase.rpc('zorvin_etiquetas_do_vantoro', { p_clientes: clientes, p_repasse_ok: repasseOk });
+  if (error && error.code === 'PGRST202') {
+    // Um banco sem o 077: a troca de um argumento, como antes.
+    ({ data, error } = await supabase.rpc('zorvin_etiquetas_do_vantoro', { p_clientes: clientes }));
+  }
+  if (error) {
+    if (semAFuncao(error)) {
+      etiquetasSemOScript = true;
+      console.warn('etiquetas do Vantoro: a função "zorvin_etiquetas_do_vantoro" não existe — rode '
+        + 'sql/automaticos/075-as-etiquetas-do-vantoro.sql. Fica parado até a ponte reiniciar.');
+    } else {
+      avisarFalhaDasEtiquetas(`o banco recusou trocar as etiquetas (${error.code || 'sem código'}): ${error.message}`);
+    }
+    return false;
+  }
+  const r = data || {};
+  if (r.trocada === false) {
+    avisarFalhaDasEtiquetas(`a lista nova foi recusada: ${r.motivo} (antes ${r.antes}, agora ${r.novos}).`);
+    return false;
+  }
+  const n = (x) => Math.max(0, Number(x) || 0);
+  if (n(r.postas) || n(r.tiradas) || n(r.etiquetas_criadas) || n(r.etiquetas_que_sumiram)) {
+    const porEtiqueta = Object.entries(r.por_etiqueta || {}).sort((x, y) => x[0].localeCompare(y[0], 'pt-BR'))
+      .map(([nome, q]) => `${String(nome).slice(0, 60)}: ${n(q)}`).join(', ');
+    console.log(`etiquetas do Vantoro: ${n(r.clientes)} cliente(s) em ${n(r.conversas)} conversa(s); `
+      + `${n(r.postas)} posta(s), ${n(r.tiradas)} tirada(s), ${n(r.etiquetas_criadas)} etiqueta(s) nova(s), `
+      + `${n(r.etiquetas_que_sumiram)} que sumiram${porEtiqueta ? ` (${porEtiqueta})` : ''}.`);
+  }
+  etiquetasUltimaFalha = { texto: '', em: 0 };
+  return true;
+}
+
+// Põe os avisos na lista da memória. O REPASSE FICA O DE ANTES: ele mora no
+// DANF, e o aviso não o traz. Quem ficou sem nada sai da lista.
+function porOsAvisosNaLista() {
+  const levados = new Map(etiquetasAvisadas);
+  for (const [id, { linha }] of levados) {
+    const repasse = (etiquetasLista.clientes.get(id) || {}).repasse || null;
+    const nova = { ...linha, repasse };
+    if (nova.blindagem || nova.subsidios.length || repasse) {
+      // Quem só tem o repasse vem no aviso sem os telefones: valem os de antes.
+      if (!nova.blindagem && !nova.subsidios.length) nova.telefones = (etiquetasLista.clientes.get(id) || {}).telefones || [];
+      etiquetasLista.clientes.set(id, nova);
+    } else etiquetasLista.clientes.delete(id);
+  }
+  return levados;
+}
+
+function esquecerOsTrocados(levados) {
+  for (const [id, aviso] of levados) if (etiquetasAvisadas.get(id) === aviso) etiquetasAvisadas.delete(id);
+}
+
+async function etiquetarPeloVantoro({ agora = new Date(), forcar = false } = {}) {
   if (desligando || etiquetasRodando || etiquetasSemOScript || !VANTORO_URL || !VANTORO_TOKEN) return;
   etiquetasRodando = true;
   try {
@@ -17134,8 +17206,9 @@ async function etiquetarPeloVantoro({ agora = new Date() } = {}) {
       }
       return;
     }
-    const trocadaEm = (marcas || [])[0] ? Date.parse(marcas[0].trocada_em) : 0;
-    if (trocadaEm && agora.getTime() - trocadaEm < ETIQUETAS_INTERVALO_MS - 60 * 1000) return;
+    const noBanco = (marcas || [])[0] ? Date.parse(marcas[0].trocada_em) : 0;
+    const trocadaEm = etiquetasLista ? etiquetasLista.em : noBanco;
+    if (!forcar && trocadaEm && agora.getTime() - trocadaEm < ETIQUETAS_INTERVALO_MS - 60 * 1000) return;
     if (vantoroEmPausa()) return;
 
     const { status, corpo } = await chamarVantoro('/clientes/etiquetas');
@@ -17149,38 +17222,16 @@ async function etiquetarPeloVantoro({ agora = new Date() } = {}) {
       return;
     }
     // O REPASSE (077): só o `true` do Vantoro faz valer o repasse da lista; falso
-    // (o Andon fora) ou sem a chave (um Vantoro de antes), o banco mantém as
+    // (o DANF fora) ou sem a chave (um Vantoro de antes), o banco mantém as
     // etiquetas do repasse que já estão nas conversas.
     const repasseOk = corpo.repasse_ok === true ? true : (corpo.repasse_ok === false ? false : null);
-    let { data, error } = await supabase.rpc('zorvin_etiquetas_do_vantoro', { p_clientes: corpo.clientes, p_repasse_ok: repasseOk });
-    if (error && error.code === 'PGRST202') {
-      // Um banco sem o 077: a troca de um argumento, como antes.
-      ({ data, error } = await supabase.rpc('zorvin_etiquetas_do_vantoro', { p_clientes: corpo.clientes }));
-    }
-    if (error) {
-      if (semAFuncao(error)) {
-        etiquetasSemOScript = true;
-        console.warn('etiquetas do Vantoro: a função "zorvin_etiquetas_do_vantoro" não existe — rode '
-          + 'sql/automaticos/075-as-etiquetas-do-vantoro.sql. Fica parado até a ponte reiniciar.');
-      } else {
-        avisarFalhaDasEtiquetas(`o banco recusou trocar as etiquetas (${error.code || 'sem código'}): ${error.message}`);
-      }
-      return;
-    }
-    const r = data || {};
-    if (r.trocada === false) {
-      avisarFalhaDasEtiquetas(`a lista nova foi recusada: ${r.motivo} (antes ${r.antes}, agora ${r.novos}).`);
-      return;
-    }
-    const n = (x) => Math.max(0, Number(x) || 0);
-    if (n(r.postas) || n(r.tiradas) || n(r.etiquetas_criadas) || n(r.etiquetas_que_sumiram)) {
-      const porEtiqueta = Object.entries(r.por_etiqueta || {}).sort((x, y) => x[0].localeCompare(y[0], 'pt-BR'))
-        .map(([nome, q]) => `${String(nome).slice(0, 60)}: ${n(q)}`).join(', ');
-      console.log(`etiquetas do Vantoro: ${n(r.clientes)} cliente(s) em ${n(r.conversas)} conversa(s); `
-        + `${n(r.postas)} posta(s), ${n(r.tiradas)} tirada(s), ${n(r.etiquetas_criadas)} etiqueta(s) nova(s), `
-        + `${n(r.etiquetas_que_sumiram)} que sumiram${porEtiqueta ? ` (${porEtiqueta})` : ''}.`);
-    }
-    etiquetasUltimaFalha = { texto: '', em: 0 };
+    etiquetasPedirTudo = false;
+    etiquetasLista = { clientes: new Map(corpo.clientes.map((c) => [Number(c && c.id), c])), repasseOk, em: agora.getTime() };
+    // O aviso que chegou durante a pergunta pode ser mais novo que a lista.
+    const levados = porOsAvisosNaLista();
+    if (await trocarEtiquetas(levados.size ? [...etiquetasLista.clientes.values()] : corpo.clientes, repasseOk)) esquecerOsTrocados(levados);
+    // A que não entrou é pedida de novo em meia hora, como antes de 01/01/2027.
+    else etiquetasLista.em -= Math.max(0, ETIQUETAS_INTERVALO_MS - 30 * 60 * 1000);
   } catch (e) {
     avisarFalhaDasEtiquetas(`não consegui trocar as etiquetas: ${(e && e.name === 'AbortError') ? 'o Vantoro demorou demais' : ((e && e.message) || e)}`);
   } finally {
@@ -17188,8 +17239,86 @@ async function etiquetarPeloVantoro({ agora = new Date() } = {}) {
   }
 }
 
+// ------------------------------------------------------------
+//  O AVISO NA HORA (01/01/2027) — "as etiquetas precisam ser atualizadas em
+//  tempo real". O Vantoro manda as linhas de quem mudou, assinadas como os
+//  outros avisos dele, e a ponte responde logo: a troca vem em seguida, com os
+//  avisos que chegarem juntos.
+//
+//  - SEM A LISTA NA MEMÓRIA (a ponte acabou de subir), ou com `tudo` (uma
+//    importação mudou gente demais), pede a lista inteira, no máximo uma vez a
+//    cada 5 minutos.
+//  - O AVISO VENCE EM CINCO MINUTOS, e o mais velho de um cliente não passa por
+//    cima do mais novo: repetir um aviso guardado não muda etiqueta nenhuma.
+// ------------------------------------------------------------
+function marcarTrocaDasEtiquetas(emMs) {
+  if (etiquetasRelogio) return;
+  etiquetasRelogio = setTimeout(() => {
+    etiquetasRelogio = null;
+    trocarOsAvisados().catch((e) => avisarFalhaDasEtiquetas(`o aviso na hora falhou: ${(e && e.message) || e}`));
+  }, emMs);
+  etiquetasRelogio.unref();
+}
+
+async function trocarOsAvisados() {
+  if (desligando || etiquetasSemOScript || !(etiquetasAvisadas.size || etiquetasPedirTudo)) return;
+  if (etiquetasRodando) { marcarTrocaDasEtiquetas(1000); return; }
+  if (!etiquetasLista || etiquetasPedirTudo) {
+    const falta = etiquetasLista ? etiquetasLista.em + ETIQUETAS_TUDO_MS - Date.now() : 0;
+    if (falta <= 0) {
+      await etiquetarPeloVantoro({ forcar: true });
+      // Não veio (o Vantoro em pausa, ou fora): mais uma vez daqui a um minuto.
+      if (!etiquetasLista || etiquetasPedirTudo) marcarTrocaDasEtiquetas(60 * 1000);
+      return;
+    }
+    marcarTrocaDasEtiquetas(falta);
+    if (!etiquetasAvisadas.size) return;
+  }
+  etiquetasRodando = true;
+  try {
+    const levados = porOsAvisosNaLista();
+    if (await trocarEtiquetas([...etiquetasLista.clientes.values()], etiquetasLista.repasseOk)) {
+      esquecerOsTrocados(levados);
+      etiquetasTentativas = 0;
+    } else if (++etiquetasTentativas < 3) marcarTrocaDasEtiquetas(60 * 1000);
+    else etiquetasTentativas = 0;          // fica para o próximo aviso, ou para a conferência da hora
+  } finally {
+    etiquetasRodando = false;
+  }
+}
+
+app.post('/vantoro/etiquetas-mudaram', (req, res) => {
+  liberarCors(res);
+  const conferencia = assinaturaDoVantoroConfere(req);
+  if (!conferencia.ok) {
+    console.warn(`Aviso de etiquetas do Vantoro recusado: ${conferencia.motivo}.`);
+    return res.status(401).json({ ok: false, erro: 'Não autorizado.' });
+  }
+  const corpo = req.body || {};
+  const quando = Date.parse(corpo.pedido_em || '');
+  if (!Number.isFinite(quando) || Math.abs(Date.now() - quando) > ATENDIMENTO_VALE_MS) {
+    console.warn('Aviso de etiquetas do Vantoro recusado: pedido vencido ou sem data.');
+    return res.status(401).json({ ok: false, erro: 'Não autorizado.' });
+  }
+  const textos = (x) => (Array.isArray(x) ? x.filter((t) => typeof t === 'string' && t) : []);
+  let aceitos = 0;
+  for (const c of Array.isArray(corpo.clientes) ? corpo.clientes : []) {
+    const id = Number(c && c.id);
+    if (!Number.isSafeInteger(id) || id <= 0 || (etiquetasQuando.get(id) || 0) > quando) continue;
+    etiquetasQuando.set(id, quando);
+    etiquetasAvisadas.set(id, { linha: { id, blindagem: typeof c.blindagem === 'string' ? c.blindagem : null,
+      subsidios: textos(c.subsidios), telefones: textos(c.telefones) } });
+    aceitos += 1;
+  }
+  if (corpo.tudo === true) etiquetasPedirTudo = true;
+  if (aceitos || etiquetasPedirTudo) marcarTrocaDasEtiquetas(ETIQUETAS_JUNTAR_MS);
+  return res.status(202).json({ ok: true, aceitos });
+});
+
 setTimeout(() => { etiquetarPeloVantoro().catch(() => {}); }, ETIQUETAS_PRIMEIRA_MS).unref();
-setInterval(() => { etiquetarPeloVantoro().catch(() => {}); }, ETIQUETAS_INTERVALO_MS).unref();
+// De 10 em 10 minutos ela só olha a idade: assim a lista que ficou para trás (a
+// ponte que subiu há pouco) não espera mais uma hora inteira.
+setInterval(() => { etiquetarPeloVantoro().catch(() => {}); }, Math.min(ETIQUETAS_INTERVALO_MS, 10 * 60 * 1000)).unref();
 
 // ============================================================
 //  O QUAZAR AVISA A EQUIPE DE QUEM PEDE ATENÇÃO (script 068, 25/11)

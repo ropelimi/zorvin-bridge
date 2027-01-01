@@ -32344,6 +32344,69 @@ create policy ct_tudo on conversa_tags for all to authenticated using (true) wit
     ok("num banco sem o 077, a troca de um argumento, como antes", b4.trocas.length === 1 && !("p_repasse_ok" in b4.trocas[0]), JSON.stringify(b4.trocas));
     await t4.parar();
   }
+  // ---- 156g. o aviso na hora (01/01/2027) ----
+  {
+    const avisar = (t, corpo, { segredo = SEGREDO_VANTORO, pedidoEm = new Date() } = {}) => {
+      const bytes = Buffer.from(JSON.stringify({ pedido_em: pedidoEm.toISOString(), ...corpo }), "utf8");
+      return fetch(`http://127.0.0.1:${t.porta}/vantoro/etiquetas-mudaram`, { method: "POST", body: bytes,
+        headers: { "Content-Type": "application/json",
+                   "X-Vantoro-Assinatura": crypto.createHmac("sha256", segredo).update(bytes).digest("hex") } });
+    };
+    const ligado = { ...rapido, VANTORO_WEBHOOK_SECRET: SEGREDO_VANTORO, ETIQUETAS_JUNTAR_MS: "150", ETIQUETAS_TUDO_MS: "1200" };
+    const COM_REPASSE = LISTA.map((c) => ({ ...c, repasse: c.id === 902 ? "aberto" : null }));
+    const resposta = () => ({ status: 200, corpo: { ok: true, clientes: COM_REPASSE, repasse_ok: true } });
+    const NOVO = { id: 903, blindagem: "pendente", subsidios: [], telefones: ["11955554444"] };
+    const vazio = (id) => ({ id, blindagem: null, subsidios: [], telefones: [] });
+    const ultima = (b) => Object.fromEntries((b.trocas[b.trocas.length - 1].p_clientes || []).map((c) => [c.id, c]));
+
+    const b = banco();
+    const t = await subirTudo(ligado, { tabelas: b.tabelas, rpcs: b.rpcs, vantoro: { etiquetas: resposta } });
+    await esperaAte(() => b.trocas.length >= 1);
+    const r = await avisar(t, { clientes: [{ ...LISTA[0], blindagem: "completa", subsidios: [] }, vazio(902), NOVO] });
+    ok("156g o aviso é aceito na hora", r.status === 202 && (await r.json()).aceitos === 3);
+    await esperaAte(() => b.trocas.length >= 2, 3000);
+    const u = ultima(b);
+    ok("a troca vem em seguida, sem perguntar a lista de novo", b.trocas.length === 2 && pedidos(t).length === 1, `${b.trocas.length} ${pedidos(t).length}`);
+    ok("quem mudou vai com a linha nova, e o novo entra", u[901]?.blindagem === "completa" && u[901].subsidios.length === 0 && u[903]?.blindagem === "pendente", JSON.stringify(u));
+    ok("e o repasse, que o aviso não traz, fica com o telefone de antes", u[902]?.repasse === "aberto" && u[902].subsidios.length === 0
+       && u[902].telefones[0] === "21977776666" && b.trocas[1].p_repasse_ok === true, JSON.stringify(u[902]));
+
+    await avisar(t, { clientes: [vazio(903)] });
+    await avisar(t, { clientes: [vazio(901)] });
+    await esperaAte(() => b.trocas.length >= 3, 3000);
+    await espera(400);
+    ok("dois avisos juntos dão uma troca só, e quem ficou sem nada sai", b.trocas.length === 3 && !(901 in ultima(b)) && !(903 in ultima(b)), JSON.stringify(b.trocas.length));
+
+    await avisar(t, { clientes: [NOVO] }, { pedidoEm: new Date(Date.now() - 60e3) });
+    await espera(500);
+    ok("o aviso mais velho que o último daquele cliente não entra", b.trocas.length === 3);
+    const errada = await avisar(t, { clientes: [NOVO] }, { segredo: "outro" });
+    const vencida = await avisar(t, { clientes: [NOVO] }, { pedidoEm: new Date(Date.now() - 10 * 60e3) });
+    await espera(400);
+    ok("a assinatura errada e o pedido vencido são recusados", errada.status === 401 && vencida.status === 401 && b.trocas.length === 3);
+
+    await avisar(t, { tudo: true });
+    await esperaAte(() => pedidos(t).length >= 2, 4000);
+    await esperaAte(() => b.trocas.length >= 4, 2000);
+    ok("com gente demais, a ponte pede a lista inteira", pedidos(t).length === 2 && ultima(b)[901]?.blindagem === "parcial", JSON.stringify(pedidos(t).length));
+    ok("e nenhum telefone vai para o log", !/21977776666|11955554444/.test(t.registro.join("")));
+    await t.parar();
+
+    // A ponte que acabou de subir, com a lista do banco nova: não tem a lista na memória.
+    const b2 = banco({ marca: new Date(Date.now() - 5 * 60e3).toISOString() });
+    const t2 = await subirTudo(ligado, { tabelas: b2.tabelas, rpcs: b2.rpcs, vantoro: { etiquetas: resposta } });
+    await espera(500);
+    ok("156h sem aviso, a ponte que subiu não pergunta", pedidos(t2).length === 0);
+    await avisar(t2, { clientes: [NOVO] });
+    await esperaAte(() => b2.trocas.length >= 1, 3000);
+    ok("com o aviso, pede a lista e põe o aviso em cima dela", pedidos(t2).length === 1 && b2.trocas.length === 1
+       && ultima(b2)[903]?.blindagem === "pendente" && ultima(b2)[901]?.blindagem === "parcial", JSON.stringify(b2.trocas));
+    await t2.parar();
+
+    const t3 = await subirTudo(rapido, { tabelas: banco().tabelas, rpcs: b.rpcs, vantoro: { etiquetas: resposta } });
+    ok("156i sem o segredo, a porta fica trancada", (await avisar(t3, { clientes: [NOVO] })).status === 401);
+    await t3.parar();
+  }
   // ---- 156e. a rota recusa a etiqueta automática ----
   {
     const t = await subirTudo({}, { tabelas: {

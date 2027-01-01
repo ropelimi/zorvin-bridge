@@ -165,9 +165,11 @@ Variáveis de ambiente (no Render):
   espera (padrão 15 s). **Opcional**, para a bancada. Ver "O caso mais
   completo, e a noite lê o caso (script 073, 26/11)".
 - `ETIQUETAS_INTERVALO_MS` e `ETIQUETAS_PRIMEIRA_MS` — de quanto em quanto a
-  ponte traz do Vantoro as etiquetas da blindagem e do subsídio (padrão 30 min)
-  e quando é a primeira (1 min depois de subir). **Opcionais**, para a bancada.
-  Ver "As etiquetas que vêm do Vantoro (script 075, 27/11)".
+  ponte traz do Vantoro a lista inteira das etiquetas da blindagem e do subsídio
+  (padrão 1 h: desde 01/01/2027 ela é só a conferência) e quando é a primeira
+  (1 min depois de subir). `ETIQUETAS_JUNTAR_MS` (500) e `ETIQUETAS_TUDO_MS`
+  (5 min) são do aviso na hora. **Opcionais**, para a bancada. Ver "As etiquetas
+  que vêm do Vantoro (script 075, 27/11)" e "As etiquetas na hora (01/01/2027)".
 - `QUAZAR_DOCUMENTOS` — `desligado` tira do Quazar a leitura do documento do
   andamento pelo LegalMail (a ferramenta e as marcas no caso). **Opcional: sem
   ela, ele lê quando precisa**, até um por resposta; o teto do dia mora no
@@ -5986,7 +5988,7 @@ aparecer apenas para serem filtradas."*
 | `tags.automatica` | a marca da etiqueta que o Zorvin mantém sozinho (`blindagem:parcial`, `subsidio:SUBSIDIO EMENDA`); nula nas da equipe |
 | `zorvin_etiquetas_do_vantoro(p_clientes)` | troca as etiquetas de uma vez (só a ponte). A versão de referência |
 | a trava (dois gatilhos) | quem entrou no painel não renomeia, não muda a cor, não apaga, não cria, não põe nem tira a automática (42501). A cascata (a conversa apagada) passa |
-| `etiquetarPeloVantoro`, no `index.js` | de 30 em 30 minutos, a primeira 1 minuto depois de subir; a idade vem de `zorvin_etiquetas_marca` |
+| `etiquetarPeloVantoro`, no `index.js` | a lista inteira, de hora em hora (eram 30 minutos até 01/01/2027), a primeira 1 minuto depois de subir; a idade é a da lista na memória e, sem ela, a de `zorvin_etiquetas_marca` |
 | `/etiqueta/contato` | recusa a automática (409): a ponte grava com a chave de serviço, que passa pela trava do banco |
 
 - **Qual conversa recebe**: o contato ligado (`vantoro_cliente_id`) segue o
@@ -6016,6 +6018,29 @@ Provas: seção 155 (o 075 num Postgres de verdade, 35 conferências) e seção 
 (a rodada e a rota, 12). **7 sabotagens e 7 pegas**: sem a unanimidade do
 telefone; sem a trava; sem a semente; sem aproveitar a da equipe; o vínculo
 cedendo ao telefone; sem apagar o tipo que some; a rota sem a recusa.
+
+#### As etiquetas na hora (01/01/2027)
+
+Pedido do Rodrigo: *"as etiquetas precisam ser atualizadas em tempo real"*. Pedir
+a lista inteira (uns 7 MB de leitura no banco do Vantoro) de minuto em minuto
+daria 10 GB por dia. Então é o Vantoro que avisa, e só de quem mudou.
+
+- **`POST /vantoro/etiquetas-mudaram`**, assinada como as outras portas do
+  Vantoro (`VANTORO_WEBHOOK_SECRET`), com `pedido_em` (vence em 5 minutos) e
+  `clientes`: as mesmas linhas da lista, só que sem o `repasse`. Responde 202 na
+  hora; a troca vem meio segundo depois, com os avisos que chegarem juntos.
+- **A TROCA CONTINUA SENDO A DA LISTA INTEIRA**, no banco: sem vínculo, a
+  etiqueta só entra com o que TODOS os cadastros daquele telefone têm, e isso não
+  se sabe olhando um cliente. A ponte guarda a última lista na memória, põe a
+  linha nova em cima e manda tudo à mesma função do 077. Sem script novo.
+- **Sem a lista na memória** (a ponte subiu há pouco), ou com `tudo: true` (uma
+  importação mudou mais de 300 clientes), pede a lista inteira, no máximo uma vez
+  a cada 5 minutos.
+- **O repasse** mora no DANF e não vem no aviso: fica o da última lista.
+- O lado de lá é `core/etiquetas_na_hora.py`, no Vantoro. **Publicar a ponte
+  primeiro**: sem a porta, o Vantoro tenta cinco vezes e deixa para a conferência.
+
+Provas: seção 156, `156g` a `156i`.
 
 #### O repasse (script 077, 27/11)
 
