@@ -10181,8 +10181,11 @@ app.get('/status/:linha', rotaVantoro(async (req, usuario) => {
   const corte = new Date(Date.now() - STATUS_DURA_MS).toISOString();
   const nosDois = await statusVistoLigado();
   const vistos = nosDois ? await vistosDaLinha(linha.id) : null;
+  // O ENDEREÇO QUE JÁ SEI VAI JUNTO: a prévia da lista pede o arquivo de cada
+  // contato, e a segunda pessoa do número não precisa pedir de novo.
+  const endereco = (s) => { const e = arquivosDoStatus.get(`${linha.id}:${s.id}`); return e && e.ate > Date.now() ? { url: e.url } : {}; };
   const vivos = (lista) => lista.filter((s) => s.em > corte)
-    .map(({ lido, ...s }) => (nosDois && (lido || vistos.has(s.id)) ? { ...s, visto: true } : s));
+    .map(({ lido, ...s }) => ({ ...s, ...endereco(s), ...(nosDois && (lido || vistos.has(s.id)) ? { visto: true } : {}) }));
   return { status: 200, corpo: { ok: true, posso_postar: podePostar, visto_no_whatsapp: nosDois,
     telefone: { id: linha.id, nome: linha.nome, numero: linha.numero },
     meus: vivos(r.meus),

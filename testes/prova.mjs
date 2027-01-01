@@ -36147,6 +36147,8 @@ console.log("\n185. O status do WhatsApp");
       ok("…e o de quem abriu vem pelo endereço da Uazapi", r.corpo.url === "https://arquivos.mentira/S2", JSON.stringify(r));
       await chamar(t, "POST", "/status/l1/arquivo", { id: "S2" });
       ok("…pedido uma vez só", idas("/message/download").length === 1);
+      r = await chamar(t, "GET", "/status/l1");
+      ok("…e a lista seguinte já o traz, só o dele", r.corpo.autores.flatMap((a) => a.status).filter((s) => s.url).map((s) => `${s.id} ${s.url}`).join() === "S2 https://arquivos.mentira/S2", JSON.stringify(r.corpo.autores).slice(0, 300));
       r = await chamar(t, "POST", "/status/l1/arquivo", { id: "MENSAGEM-DE-CONVERSA" });
       ok("185e o arquivo de uma mensagem que não é status é recusado", r.status === 404 && idas("/message/download").length === 1, JSON.stringify(r));
 
