@@ -412,8 +412,8 @@ script. O que se posta sobe na própria chamada (até 10 MB) e segue à Uazapi.
 - **Quem recebe é dito sempre** (`para: "todos"` ou os números). `todos` segue a
   privacidade de status do celular, que a API não muda. A documentação avisa que
   o WhatsApp pode barrar o envio a milhares de contatos.
-- **O dono do status não é avisado** de que ele foi visto: a ponte não chama o
-  `markread`.
+- **O visto vale nos dois lados** (script 103): ver logo abaixo.
+  Desligado, o dono do status não é avisado de que ele foi visto.
 - **O webhook recusa guardar status** (`ehEventoDeStatus`): se um dia alguém
   assinar `status_posts`, o aviso não enche a caixa de entrada nem vira conversa.
 
@@ -426,6 +426,29 @@ script. O que se posta sobe na própria chamada (até 10 MB) e segue à Uazapi.
 celular de quem recebeu. **Ainda não visto em número de verdade:** o formato da
 cor (`backgroundArgb`), postar foto e vídeo, e se a resposta citando o status
 (`replyid`) sai com a citação. Prova: seção 185.
+
+### O status visto, nos dois sentidos (01/01, script 103)
+
+Pedido do Rodrigo: *"quando eu ver uma atualização de status no Zorvin, precisa
+marcar como vista no WhatsApp, e vice e versa."*
+
+- **Ligado nos três e nos clientes novos** (*"Publicar, visto nos três"*): o
+  contato vê que o número viu o status dele. Desliga-se por empresa: `update
+  zorvin_palavras set status_visto_no_whatsapp = false where true;`. A ponte
+  relê em um minuto.
+- **O visto é do número, e não da pessoa**, como no WhatsApp: o que um atendente
+  viu está visto para os colegas. Fica em `zorvin_status_vistos` (telefone, id e
+  hora; nada do contato), porque a memória da ponte some a cada publicação.
+- **Do Zorvin para o WhatsApp**: `POST /status/:linha/visto { ids }` responde na
+  hora, e a ponte chama `POST /message/markread { id: [...] }` até três vezes.
+  Recusado até o fim, volta a "não visto". Só aceita status de contato da lista.
+- **Do WhatsApp para o Zorvin**, dois caminhos: o `messages_update` de leitura
+  nossa em `status@broadcast` (que não entra na caixa de entrada) e o
+  `status: "Read"` da lista. **A documentação da Uazapi (3.1.8) não diz se algum
+  dos dois vale para status.** `GET /status/estado` conta, só em números, por
+  onde chegou (`visto.pelo_aviso`, `visto.situacoes`).
+
+Prova: seção 188.
 
 ## Conectar o telefone pelo Zorvin — o QR Code da Uazapi (11/12)
 

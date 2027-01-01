@@ -36147,6 +36147,8 @@ console.log("\n185. O status do WhatsApp");
       ok("…e o de quem abriu vem pelo endereço da Uazapi", r.corpo.url === "https://arquivos.mentira/S2", JSON.stringify(r));
       await chamar(t, "POST", "/status/l1/arquivo", { id: "S2" });
       ok("…pedido uma vez só", idas("/message/download").length === 1);
+      r = await chamar(t, "GET", "/status/l1");
+      ok("…e a lista seguinte já o traz, só o dele", r.corpo.autores.flatMap((a) => a.status).filter((s) => s.url).map((s) => `${s.id} ${s.url}`).join() === "S2 https://arquivos.mentira/S2", JSON.stringify(r.corpo.autores).slice(0, 300));
       r = await chamar(t, "POST", "/status/l1/arquivo", { id: "MENSAGEM-DE-CONVERSA" });
       ok("185e o arquivo de uma mensagem que não é status é recusado", r.status === 404 && idas("/message/download").length === 1, JSON.stringify(r));
 
@@ -36532,6 +36534,162 @@ console.log("\n187. A foto de cada número");
          && depois === JSON.stringify([{ id: 1, foto_url: "https://x/sac.png", w: null }, { id: 2, foto_url: null, w: null }, { id: 3, foto_url: "", w: null }]), JSON.stringify({ conf, depois }));
       await rodar();
       ok("…e rodar de novo não muda nada", (await fotos()) === depois);
+    } finally {
+      if (c) await c.end().catch(() => {});
+      await raiz.query(`drop database if exists ${nome} with (force)`).catch(() => {});
+      await raiz.end();
+    }
+  }
+}
+
+// ============================================================
+// 188. O STATUS VISTO VALE NO ZORVIN E NO WHATSAPP (103, 01/01)
+//    Pedido do Rodrigo: "quando eu ver uma atualização de status no Zorvin,
+//    precisa marcar como vista no WhatsApp, e vice e versa." O que se guarda:
+//    - desligado, nada vai à Uazapi e a lista não fala de visto;
+//    - ligado, o visto no Zorvin vai ao WhatsApp uma vez, vale para os colegas
+//      do número e sobrevive ao reinício da ponte;
+//    - só status de contato da lista: nunca uma mensagem, o nosso, ou o que o
+//      WhatsApp não entregou;
+//    - a falha é tentada de novo, e a que não passa volta a "não visto";
+//    - o visto no celular chega pelo aviso ou pela lista; a entrega e quem viu
+//      o NOSSO status não marcam nada, e nada disso entra no banco.
+// ============================================================
+console.log("\n188. O status visto vale no Zorvin e no WhatsApp");
+{
+  const pedidos = [];
+  let marcar = () => null;   // (ids) -> { status, corpo } para responder outra coisa
+  const ha = (h) => Date.now() - h * 3600e3;
+  const de = (id, n, extra = {}) => ({ chatid: "status@broadcast", isStatus: true, isGroup: false, fromMe: false, messageid: id, status: "",
+    sender_pn: `557190000000${n}@s.whatsapp.net`, senderName: `Contato ${n}`, messageType: "ExtendedTextMessage", type: "text", text: `texto ${id}`, messageTimestamp: ha(n), ...extra });
+  const historico = [de("V1", 1), de("V2", 1, { messageTimestamp: ha(2) }), de("V3", 2), de("LIDO", 3, { status: "Read" }),
+    de("FECHADO", 4, { messageType: "error", text: "" }), de("NOSSO", 5, { fromMe: true, status: "Read" })];
+  const uaz = http.createServer(async (req, res) => {
+    let corpo = ""; for await (const p of req) corpo += p;
+    let json = null; try { json = JSON.parse(corpo); } catch (_) { /* nulo */ }
+    pedidos.push({ caminho: req.url, token: req.headers.token, corpo: json });
+    const responder = (st, o) => { res.writeHead(st, { "Content-Type": "application/json" }); res.end(JSON.stringify(o)); };
+    if (req.url === "/message/find") return responder(200, { messages: historico });
+    if (req.url === "/message/markread") {
+      const r = marcar(json.id);
+      return r ? responder(r.status, r.corpo) : responder(200, { results: json.id.map((id) => ({ message_id: id, status: "success" })) });
+    }
+    responder(200, {});
+  });
+  await new Promise((r) => uaz.listen(0, "127.0.0.1", r));
+  const linha = { ...TELEFONE, id: "l1", nome: "Recepção", token: "tok-visto", servidor: `http://127.0.0.1:${uaz.address().port}`, departamento_id: 1, ativo: true };
+  const tabelas = (vale, vistos = []) => ({
+    advogados: [linha, { ...linha, id: "l2", nome: "Outra", token: "tok-outro", departamento_id: 2 }],
+    usuarios: [{ id: "u1", nome: "Rodrigo", ativo: true, admin: false }], permissoes: [{ id: 1, usuario_id: "u1", departamento_id: 1, telefone_id: null }],
+    zorvin_palavras: [{ id: true, status_visto_no_whatsapp: vale }], zorvin_status_vistos: vistos,
+  });
+  const chamar = (t, metodo, caminho, corpo) => fetch(`http://127.0.0.1:${t.porta}${caminho}`, { method: metodo,
+    headers: { Authorization: "Bearer jwt-bom", "Content-Type": "application/json" }, body: corpo ? JSON.stringify(corpo) : undefined })
+    .then(async (r) => ({ status: r.status, corpo: await r.json().catch(() => null) })).catch((e) => ({ status: 0, corpo: { erro: e.message } }));
+  const marcados = () => pedidos.filter((p) => p.caminho === "/message/markread").map((p) => p.corpo.id.join("+"));
+  const vistosNaLista = async (t) => { const r = await chamar(t, "GET", "/status/l1"); return ((r.corpo && r.corpo.autores) || []).flatMap((a) => a.status).filter((s) => s.visto).map((s) => s.id).sort().join(); };
+  const ate = async (fn, ms = 4000) => { for (let i = 0; i < ms; i += 50) { if (await fn()) return true; await espera(50); } return false; };
+  const aviso = (t, evento, extra = {}) => fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ EventType: "messages_update", type: "ReadReceipt", state: "Read", owner: TELEFONE.numero, token: "tok-visto", ...extra,
+      event: { Chat: "status@broadcast", chatid: "status@broadcast", IsFromMe: true, IsGroup: false, Type: "Read", MessageIDs: [], Timestamp: 1, ...evento } }) });
+  const RAPIDO = { STATUS_VISTO_TENTATIVAS_MS: "0,100,100", STATUS_VISTO_RELE_MS: "1" };
+  try {
+    // ---- desligado ----
+    let t = await subirTudo(RAPIDO, { tabelas: tabelas(false) });
+    try {
+      let r = await chamar(t, "GET", "/status/l1");
+      ok("188a desligado, a lista não fala de visto nem deixa sair a marca da Uazapi", r.status === 200 && r.corpo.visto_no_whatsapp === false && !/"visto":|"lido":/.test(JSON.stringify(r.corpo)), JSON.stringify(r.corpo).slice(0, 300));
+      r = await chamar(t, "POST", "/status/l1/visto", { ids: ["V1"] });
+      await aviso(t, { MessageIDs: ["V3"] });
+      await espera(300);
+      ok("…e nada é contado ao WhatsApp nem guardado", r.status === 200 && r.corpo.marcou === 0 && !marcados().length && !t.sb.dados.zorvin_status_vistos.length, JSON.stringify([r, marcados()]));
+    } finally { await t.parar(); }
+
+    // ---- ligado ----
+    let guardados = [];
+    t = await subirTudo(RAPIDO, { tabelas: tabelas(true) });
+    try {
+      ok("188b ligado, o que a Uazapi marcou como lido já vem visto, e só ele", (await vistosNaLista(t)) === "LIDO", await vistosNaLista(t));
+      let r = await chamar(t, "POST", "/status/l1/visto", { ids: ["V1"] });
+      ok("188c visto no Zorvin, vai ao WhatsApp pela chave do telefone", r.corpo.marcou === 1 && await ate(() => marcados().join() === "V1") && pedidos.at(-1).token === "tok-visto", JSON.stringify([r, marcados()]));
+      ok("…e está visto para todos do número na hora", (await vistosNaLista(t)) === "LIDO,V1", await vistosNaLista(t));
+      r = await chamar(t, "POST", "/status/l1/visto", { ids: ["V1", "LIDO"] });
+      await espera(200);
+      ok("…uma vez só", r.corpo.marcou === 0 && marcados().length === 1, JSON.stringify(marcados()));
+      r = await chamar(t, "POST", "/status/l1/visto", { ids: ["MENSAGEM-DE-CONVERSA", "NOSSO", "FECHADO"] });
+      await espera(200);
+      ok("188d a mensagem de conversa, o nosso e o que não foi entregue não são marcados", r.status === 200 && r.corpo.marcou === 0 && marcados().length === 1, JSON.stringify([r, marcados()]));
+      r = await chamar(t, "POST", "/status/l2/visto", { ids: ["V3"] });
+      ok("188e quem não atende pelo telefone não marca", r.status === 403 && marcados().length === 1, JSON.stringify(r));
+
+      // ---- visto no celular ----
+      await aviso(t, { MessageIDs: ["V3"], Type: "Delivered" }, { state: "Delivered" });
+      await aviso(t, { MessageIDs: ["NOSSO"], IsFromMe: false });
+      await espera(300);
+      ok("188f a entrega, e quem viu o nosso, não marcam nada", (await vistosNaLista(t)) === "LIDO,V1" && t.sb.dados.zorvin_status_vistos.length === 1, JSON.stringify(t.sb.dados.zorvin_status_vistos));
+      await aviso(t, { MessageIDs: ["V3"] });
+      ok("188g o visto no celular aparece no Zorvin", await ate(async () => (await vistosNaLista(t)) === "LIDO,V1,V3"), await vistosNaLista(t));
+      ok("…sem voltar ao WhatsApp, e sem entrar na caixa de entrada", marcados().length === 1 && !t.sb.dados.eventos_recebidos.length, JSON.stringify(t.sb.dados.eventos_recebidos).slice(0, 200));
+      const e = (await chamar(t, "GET", "/status/estado")).corpo.visto;
+      ok("188h os contadores dizem por onde chegou, só em números", e.pelo_zorvin === 1 && e.pelo_aviso === 1 && e.situacoes.Read === 1 && e.situacoes.vazio === 4, JSON.stringify(e));
+
+      // ---- a falha ----
+      let vez = 0;
+      marcar = () => (++vez < 3 ? { status: 500, corpo: { error: "x" } } : null);
+      await chamar(t, "POST", "/status/l1/visto", { ids: ["V2"] });
+      ok("188i a falha é tentada de novo até passar", await ate(() => t.sb.dados.zorvin_status_vistos.some((l) => l.status_id === "V2")) && vez === 3, String(vez));
+      guardados = t.sb.dados.zorvin_status_vistos.map((l) => ({ ...l }));
+      ok("…e fica guardado só o telefone, o id e a hora", guardados.length === 3 && guardados.every((l) => l.telefone_id === "l1" && l.visto_em && !/Contato|5571|texto/.test(JSON.stringify(l))), JSON.stringify(guardados));
+    } finally { await t.parar(); }
+
+    // ---- a ponte reiniciou ----
+    marcar = (ids) => ({ status: 200, corpo: { results: ids.map((id) => ({ message_id: `5567900000001:${id}`, status: "error", error: "x" })) } });
+    const velho = { telefone_id: "l1", status_id: "ANTIGO", visto_em: new Date(ha(60)).toISOString() };
+    t = await subirTudo(RAPIDO, { tabelas: tabelas(true, [...guardados.filter((l) => l.status_id !== "V3"), velho]) });
+    try {
+      ok("188j depois de reiniciar, o visto continua visto", (await vistosNaLista(t)) === "LIDO,V1,V2", await vistosNaLista(t));
+      ok("…e o de mais de dois dias é apagado", await ate(() => !t.sb.dados.zorvin_status_vistos.some((l) => l.status_id === "ANTIGO")));
+      await chamar(t, "POST", "/status/l1/visto", { ids: ["V3"] });
+      ok("188k o que o WhatsApp recusou até o fim volta a não visto", await ate(async () => /não foram marcados no WhatsApp/.test(t.registro.join("")) && (await vistosNaLista(t)) === "LIDO,V1,V2"), await vistosNaLista(t));
+      ok("…e o log não traz o id, o contato nem a chave", !/V3|557190000000|tok-visto|texto V/.test(t.registro.join("")), t.registro.join("").slice(-300));
+    } finally { await t.parar(); }
+
+    marcar = () => null;
+    t = await subirTudo(RAPIDO, { tabelas: tabelas(true), semColunas: { zorvin_palavras: ["status_visto_no_whatsapp"] }, semTabelas: ["zorvin_status_vistos"] });
+    try {
+      const r = await chamar(t, "GET", "/status/l1");
+      ok("188l sem o script 103, o status funciona como antes", r.status === 200 && r.corpo.visto_no_whatsapp === false && r.corpo.autores.length === 4, JSON.stringify(r).slice(0, 200));
+    } finally { await t.parar(); }
+  } finally { uaz.close(); }
+
+  // ---- o script, num Postgres de verdade ----
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 103 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (188m pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg"); const fs = await import("node:fs");
+    const S103 = fs.readFileSync(new URL("../sql/automaticos/103-o-status-visto-nos-dois-lados.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const nome = `prova_${crypto.randomBytes(5).toString("hex")}`; let c = null;
+    try {
+      await raiz.query(`do $$ begin
+        if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+        if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+        if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role nologin bypassrls; end if; end $$;`);
+      await raiz.query(`create database ${nome}`);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      c = new pg.Client({ connectionString: u.toString(), ssl: false }); await c.connect();
+      const rodar = async () => { const x = await c.query(S103); return Object.fromEntries((Array.isArray(x) ? x[x.length - 1] : x).rows.map((l) => [l.item, l.resposta])); };
+      ok("188m num banco limpo, não faz nada", (await rodar())["sem as tabelas do Zorvin"] === "nada a fazer aqui");
+      // O SUPABASE DÁ A TABELA NOVA A TODO MUNDO: é o que o script tem de tirar.
+      await c.query(`alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+        create table zorvin_palavras (id boolean primary key default true); insert into zorvin_palavras values (true)`);
+      const conf = await rodar();
+      ok("188n a tabela nasce fechada, e a chave, ligada", conf["a tabela dos vistos existe, com a RLS ligada"] === "sim" && conf["quem entra não lê a tabela"] === "sim" && conf["o visto vale também no WhatsApp"] === "sim", JSON.stringify(conf));
+      await c.query("update zorvin_palavras set status_visto_no_whatsapp = false where true");
+      ok("188o rodar de novo não muda a escolha da empresa", (await rodar())["o visto vale também no WhatsApp"] === "desligado nesta empresa");
     } finally {
       if (c) await c.end().catch(() => {});
       await raiz.query(`drop database if exists ${nome} with (force)`).catch(() => {});
