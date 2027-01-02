@@ -9396,6 +9396,17 @@ DELE. Fica fora de `sql/automaticos` porque aqueles rodam em todos os clientes.
 
 Prova: seção 183 da `testes/prova.mjs`.
 
+## O número de quem escreveu no grupo (script 105, 02/01)
+
+`mensagens.autor_numero`: só dígitos, só nas recebidas em grupo, de
+`sender_pn` (o `sender` pode ser o `@lid`, que não é telefone). É por ele que o
+painel acha o nome SALVO de quem escreveu (ver "No grupo, o nome que foi salvo",
+no CLAUDE.md dele); `enviado_por` continua com o nome do perfil. O script
+preenche as antigas pelos eventos guardados e, no resto, pelo nome do perfil
+quando só um do grupo o tem. Sem o 105, `salvarMensagem` grava sem o número e
+sem perder a citação. O resgate do histórico (`mapearMensagemHistorico`) não o
+grava: ali o painel casa pelo perfil. Prova: seção 190.
+
 ## A foto de cada número (script 102, 31/12)
 
 Pedido do Rodrigo: *"A foto do contato, por padrão deve vir com a imagem de

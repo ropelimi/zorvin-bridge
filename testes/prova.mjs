@@ -36889,5 +36889,112 @@ console.log("\n189. A resposta a um status");
   }
 }
 
+// ============================================================
+//  190. O NÚMERO DE QUEM ESCREVEU NO GRUPO (105, 02/01)
+//
+//  O painel mostra, no grupo, o nome salvo; quem liga a mensagem ao contato é
+//  o número. A seção guarda:
+//    - a mensagem de grupo leva o número, e continua com o nome do perfil;
+//    - a de uma pessoa só, a nossa e a que só tem a identidade nova, não;
+//    - num banco sem o 105, a mensagem entra com a citação que tinha;
+//    - o script: as antigas pelo evento, depois pelo nome sem dúvida.
+// ============================================================
+console.log("\n190. O número de quem escreveu no grupo (105)");
+{
+  const GRUPO = "120363000000000190@g.us";
+  const mensagem = (id, chatid, extra) => ({
+    EventType: "messages", owner: TELEFONE.numero,
+    chat: { id: chatid, name: chatid === GRUPO ? "Grupo da Prova" : "Pessoa da Prova", isGroup: chatid === GRUPO },
+    message: { id, messageid: id, chatid, isGroup: chatid === GRUPO, fromMe: false, wasSentByApi: false, messageType: "conversation",
+      text: `texto ${id}`, content: `texto ${id}`, messageTimestamp: Date.now(), senderName: "Perfil de Exemplo", ...extra },
+  });
+  const mandar = (t, b) => fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+  const chegou = async (t, id) => { for (let i = 0; i < 40; i++) { const m = t.sb.dados.mensagens.find((x) => x.id_uazapi === id); if (m) return m; await espera(150); } return null; };
+  const tabelas = () => ({ advogados: [{ ...TELEFONE }], contatos: [], conversas: [], mensagens: [], zorvin_participantes_do_grupo: [] });
+  const QUEM = { sender_pn: "5571900000190@s.whatsapp.net", sender_lid: "88000000000190@lid", sender: "88000000000190@lid" };
+  const CITA = { messageType: "ExtendedTextMessage", content: { text: "resposta", contextInfo: { stanzaID: "g190-1", participant: "88000000000190@lid", quotedMessage: { conversation: "texto g190-1" } } } };
+
+  let t = await subirTudo({}, { tabelas: tabelas() });
+  try {
+    await mandar(t, mensagem("g190-1", GRUPO, QUEM));
+    const m1 = await chegou(t, "g190-1");
+    ok("190a no grupo, a mensagem leva o número de quem escreveu, só dígitos", m1 && m1.autor_numero === "5571900000190", JSON.stringify(m1));
+    ok("…e o nome do perfil continua gravado", m1 && m1.enviado_por === "Perfil de Exemplo", JSON.stringify(m1 && m1.enviado_por));
+    await mandar(t, mensagem("g190-2", GRUPO, { ...QUEM, sender_pn: "" }));
+    const m2 = await chegou(t, "g190-2");
+    ok("190b só com a identidade nova (@lid), fica sem número: ela não é telefone", m2 && !m2.autor_numero, JSON.stringify(m2));
+    await mandar(t, mensagem("g190-3", GRUPO, { ...QUEM, fromMe: true }));
+    const m3 = await chegou(t, "g190-3");
+    ok("190c a que saiu do nosso celular não leva número", m3 && !m3.autor_numero, JSON.stringify(m3));
+    await mandar(t, mensagem("p190-1", "5571900000190@s.whatsapp.net", QUEM));
+    const m4 = await chegou(t, "p190-1");
+    ok("190d numa conversa de uma pessoa só, nada muda", m4 && !("autor_numero" in m4), JSON.stringify(m4));
+  } finally { await t.parar(); }
+
+  // ---- um banco sem o 105 ----
+  // A primeira gravação é recusada como o PostgREST recusa a coluna que falta.
+  let gravacoes = 0;
+  t = await subirTudo({}, { tabelas: tabelas(), quebrar: (metodo, tabela) =>
+    (metodo === "POST" && tabela === "mensagens" && ++gravacoes === 1
+      ? "Could not find the 'autor_numero' column of 'mensagens' in the schema cache" : null) });
+  try {
+    await mandar(t, mensagem("g190-5", GRUPO, { ...QUEM, ...CITA }));
+    const m5 = await chegou(t, "g190-5");
+    ok("190e sem o 105, a mensagem entra, e a citação não se perde", m5 && m5.responder_id_uazapi === "g190-1" && !("autor_numero" in m5), JSON.stringify(m5));
+    await mandar(t, mensagem("g190-6", GRUPO, { ...QUEM, ...CITA }));
+    const m6 = await chegou(t, "g190-6");
+    ok("…e a seguinte já nem tenta", m6 && m6.responder_id_uazapi === "g190-1" && !("autor_numero" in m6) && gravacoes === 3, `gravações: ${gravacoes}`);
+  } finally { await t.parar(); }
+
+  // ---- o script, num Postgres de verdade ----
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 105 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (190f pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg");
+    const S105 = fs.readFileSync(new URL("../sql/automaticos/105-quem-escreveu-no-grupo.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const nome = `prova_${crypto.randomBytes(5).toString("hex")}`; let c = null;
+    try {
+      await raiz.query(`do $$ begin if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if; end $$;`);
+      await raiz.query(`create database ${nome}`);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      c = new pg.Client({ connectionString: u.toString(), ssl: false }); await c.connect();
+      const rodar = async () => { const x = await c.query(S105); return Object.fromEntries((Array.isArray(x) ? x[x.length - 1] : x).rows.map((l) => [l.item, l.resposta])); };
+      ok("190f num banco limpo, não faz nada", (await rodar())["sem as tabelas do Zorvin"] === "nada a fazer aqui");
+      await c.query(`create table contatos (id int primary key, numero text); create table conversas (id int primary key, contato_id int);
+        create table mensagens (id int primary key, conversa_id int, origem text, id_uazapi text, enviado_por text);
+        create table eventos_recebidos (id int primary key, corpo jsonb);
+        create table zorvin_participantes_do_grupo (contato_id int, numero text, lid text, nome text);
+        grant select on mensagens to authenticated;
+        insert into contatos values (1, 'grupo:120363000000000190'), (2, '5571900000001');
+        insert into conversas values (10, 1), (11, 1), (20, 2);
+        insert into mensagens values
+          (1, 10, 'contato', 'A', 'Perfil de ontem'), (2, 11, 'contato', 'A', 'Perfil de ontem'),
+          (3, 10, 'contato', 'B', 'Um Só'), (4, 10, 'contato', 'C', 'Repetido'),
+          (5, 10, 'advogado', 'D', 'Um Só'), (6, 20, 'contato', 'E', 'Um Só'), (7, 10, 'contato', 'F', 'Ninguém');
+        insert into eventos_recebidos values
+          (1, '{"message":{"isGroup":true,"messageid":"A","chatid":"120363000000000190@g.us","sender_pn":"5571900000011@s.whatsapp.net"}}'),
+          (2, '{"message":{"isGroup":true,"messageid":"F","chatid":"120363000000000190@g.us","sender_pn":""}}'),
+          (3, '{"message":{"isGroup":false,"messageid":"E","chatid":"5571900000001@s.whatsapp.net","sender_pn":"5571900000001@s.whatsapp.net"}}');
+        insert into zorvin_participantes_do_grupo values (1, '5571900000012', null, 'Um Só'), (1, '5571900000013', null, 'Repetido'), (1, '5571900000014', null, 'Repetido')`);
+      const conf = await rodar();
+      const lidas = async () => (await c.query("select id, autor_numero from mensagens order by id")).rows.map((l) => `${l.id}:${l.autor_numero || "-"}`).join(" ");
+      const ESPERADO = "1:5571900000011 2:5571900000011 3:5571900000012 4:- 5:- 6:- 7:-";
+      ok("190g as antigas ganham o número: pelo evento, nas duas caixas do grupo, e pelo nome sem dúvida", (await lidas()) === ESPERADO, await lidas());
+      ok("…e a conferência não acusa nada", conf["quem entra lê o número"] === "sim" && conf["com o número de quem escreveu"] === "3", JSON.stringify(conf));
+      await c.query("update mensagens set autor_numero = '5571900000099' where id = 3");
+      await rodar();
+      ok("190h rodar de novo não troca o que já tem número", (await lidas()) === ESPERADO.replace("3:5571900000012", "3:5571900000099"), await lidas());
+    } finally {
+      if (c) await c.end().catch(() => {});
+      await raiz.query(`drop database if exists ${nome} with (force)`).catch(() => {});
+      await raiz.end();
+    }
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);
