@@ -36806,7 +36806,7 @@ console.log("\n189. A resposta a um status");
     ok("189g respondido pelo celular ao status do contato: é dele", de("do-celular").resposta_status === true && de("do-celular").resposta_autor === "contato" && de("do-celular").resposta_miniatura === MINI_URL, JSON.stringify(de("do-celular")));
   } finally { await t.parar(); }
 
-  t = await subirTudo({}, { tabelas: cena(), semColunas: { mensagens: ["resposta_status", "resposta_miniatura"] } });
+  t = await subirTudo({}, { tabelas: cena(), semColunas: { "POST mensagens": ["resposta_status", "resposta_miniatura"] } });
   try {
     await mandar(t, EVENTOS[0]);
     await ate(() => t.sb.dados.mensagens.length === 1);

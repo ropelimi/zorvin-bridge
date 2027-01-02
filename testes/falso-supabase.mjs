@@ -598,6 +598,13 @@ export function subirFalsoSupabase({ tabelas, usuarios = [], porta = 0, aoGravar
       }
 
       if (req.method === "POST") {
+        // A GRAVAÇÃO NOVA SÓ RECUSA QUANDO A PROVA PEDE (`"POST mensagens"`, 02/01):
+        // `semColunas` sozinho nunca valeu aqui, e há provas que contam com isso.
+        const falta = (semColunas[`POST ${tabela}`] || []).find((c) => [].concat(json || []).some((l) => c in l));
+        if (falta) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          return res.end(JSON.stringify({ code: "PGRST204", message: `Could not find the '${falta}' column of '${tabela}' in the schema cache` }));
+        }
         const novas = Array.isArray(json) ? json : [json];
         const conflito = url.searchParams.get("on_conflict");
         const merge = String(req.headers.prefer || "").includes("merge-duplicates");
