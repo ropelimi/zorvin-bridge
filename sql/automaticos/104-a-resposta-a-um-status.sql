@@ -54,10 +54,12 @@ begin
      order by msg, citada, mini nulls last;
     select count(*) into v_achadas from zorvin_respostas_104;
 
+    -- O `chr(59)` é o ponto e vírgula do endereço da imagem: escrito solto, a
+    -- prova 137 (nenhum UPDATE sem WHERE) leria o comando como acabado ali.
     update public.mensagens m
        set resposta_status = true,
            resposta_miniatura = case
-             when length(r.mini) <= 60000 and r.mini ~ '^/9j/[A-Za-z0-9+/=]+$' then 'data:image/jpeg;base64,' || r.mini
+             when length(r.mini) <= 60000 and r.mini ~ '^/9j/[A-Za-z0-9+/=]+$' then 'data:image/jpeg' || chr(59) || 'base64,' || r.mini
            end
       from zorvin_respostas_104 r
      where m.id_uazapi = r.msg and m.responder_id_uazapi = r.citada and m.resposta_status is null;
