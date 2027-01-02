@@ -150,6 +150,16 @@ function autorNoGrupo(body, m) {
   return fone ? '+' + fone : 'Participante';
 }
 
+// O NÚMERO DE QUEM ESCREVEU NO GRUPO (script 105, 02/01). O nome acima é o do
+// perfil do WhatsApp; com o número, o painel acha o nome que foi SALVO, e uma
+// troca de nome vale também no que já foi escrito. Só nas recebidas, e só o
+// telefone de verdade: o `sender` pode ser a identidade nova (`@lid`).
+function numeroDoAutorNoGrupo(m) {
+  if (!m || m.fromMe) return null;
+  const numero = String(m.sender_pn || '').split('@')[0].replace(/\D/g, '');
+  return /^\d{8,20}$/.test(numero) ? numero : null;
+}
+
 // ------------------------------------------------------------
 //  O QUE JÁ FOI GRAVADO ERRADO SE JUNTA SOZINHO
 //
@@ -2450,6 +2460,8 @@ async function processarEventoDoWebhook(corpo) {
     // motivo da duração: numa base sem a coluna, um campo em `base` derruba a
     // gravação inteira, e a mensagem do cliente sumiria por causa de um nome.
     if (midiaNome) extras.midia_nome = midiaNome;
+    const autorNumero = chat.ehGrupo && numeroDoAutorNoGrupo(m);
+    if (autorNumero) extras.autor_numero = autorNumero;
 
     const msgErro = await salvarMensagem(base, Object.keys(extras).length ? extras : null);
     // A MESMA REGRA, e aqui ela é a mais importante das três: se a mensagem não
@@ -2945,6 +2957,8 @@ async function resgatarOHistorico() {
     if (origem === 'advogado') base.enviado_por = 'WhatsApp';
     if (chatDaMensagem(body, m).ehGrupo) base.enviado_por = autorNoGrupo(body, m);
     const extras = { ...(extrairResposta(m) || {}) };
+    const autorNumero = chatDaMensagem(body, m).ehGrupo && numeroDoAutorNoGrupo(m);
+    if (autorNumero) extras.autor_numero = autorNumero;
     planejar(conversaId, { quando, origem, fazer: async () => {
       const erro = await salvarMensagem(base, Object.keys(extras).length ? extras : null);
       if (erro) {
@@ -4302,7 +4316,9 @@ function caminhoDoStorage(url) {
 // mensagem já existe NESTA conversa?". Cada telefone nosso tem a sua caixa.
 const CHAVE_DA_MENSAGEM = 'conversa_id,id_uazapi';
 
+let semAutorNumero = false;   // o banco sem o script 105, até a ponte reiniciar
 async function salvarMensagem(base, extras) {
+  if (semAutorNumero && extras) delete extras.autor_numero;
   const temExtras = extras && Object.keys(extras).length > 0;
   const payload = temExtras ? { ...base, ...extras } : base;
   // O `.select('id')` existe para saber SE GRAVOU. Com `ignoreDuplicates`, a
@@ -4312,6 +4328,13 @@ async function salvarMensagem(base, extras) {
     .from('mensagens')
     .upsert(payload, { onConflict: CHAVE_DA_MENSAGEM, ignoreDuplicates: true })
     .select('id');
+  // SEM O 105, SÓ O NÚMERO FICA DE FORA. Sem isto, a regravação de baixo tiraria
+  // também a citação e o nome do arquivo de toda mensagem de grupo.
+  if (error && temExtras && extras.autor_numero && semAColuna(error) && /autor_numero/.test(String(error.message || ''))) {
+    semAutorNumero = true;
+    console.warn('Grupos: falta mensagens.autor_numero (script 105). O painel segue com o nome do perfil.');
+    return salvarMensagem(base, extras);
+  }
   if (error && temExtras) {
     // Provável coluna inexistente: grava sem os campos de citação.
     console.log('Regravando mensagem sem campos de citação:', error.message);
