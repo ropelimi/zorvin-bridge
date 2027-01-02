@@ -170,3 +170,19 @@ jobs:
       - name: Devolver o relógio
         if: always()
         run: date; sudo timedatectl set-ntp true || true
+  curta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install --no-audit --no-fund
+      - run: |
+          sudo systemctl start postgresql.service; sleep 3
+          sudo -u postgres psql -q -c "alter user postgres password 'prova'"
+          a=$(grep -n '^//  137\. NENHUM' testes/prova.mjs | cut -d: -f1); b=$(grep -n '^// 189\. A RESPOSTA' testes/prova.mjs | cut -d: -f1)
+          { sed -n 1,230p testes/prova.mjs; sed -n "${a},$((a+27))p" testes/prova.mjs; sed -n "${b},\$p" testes/prova.mjs; } > testes/curta.mjs
+          node testes/curta.mjs
+        env:
+          PROVA_DATABASE_URL: postgresql://postgres:prova@127.0.0.1:5432/postgres
