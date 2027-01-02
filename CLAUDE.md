@@ -2566,6 +2566,32 @@ completadas pelo conector, a partir dos eventos guardados.
 
 Prova: seção 54, a cena dos outros formatos (seis citadas).
 
+### A resposta a um status (script 104, 02/01)
+
+Pedido do Rodrigo, com os dois prints: *"Quando alguém responder um stories,
+precisa na conversa do Zorvin aparecer igual aparece no WhatsApp."* O WhatsApp
+mostra "Você • Status" e a miniatura; o Zorvin mostrava uma citação comum.
+
+**Medido em cinco respostas da Ropelimi** (só os nomes dos campos), todas a
+status de vídeo: a Uazapi manda tudo no próprio aviso, e a ponte jogava fora.
+
+| o quê | onde vem | onde fica |
+|---|---|---|
+| a citada é um status | `content.contextInfo.remoteJID = "status@broadcast"` | `mensagens.resposta_status` |
+| a miniatura | `quotedMessage.videoMessage.JPEGThumbnail` (2 a 10 mil letras; `imageMessage` é o mesmo formato, ainda não visto numa resposta) | `mensagens.resposta_miniatura` |
+
+- **A miniatura fica na linha da mensagem**, e não num endereço: o status sai do
+  ar em 24 horas. Passando de 60 mil letras, ou não sendo JPG, fica de fora;
+- **a citação comum não muda**: só a de status ganha as duas colunas;
+- **a resposta que nós damos pelo Zorvin** vai com `fila_envio.resposta_status`.
+  Depois de gravada, a ponte busca a miniatura em `/message/find`, pelo id e, não
+  achando, pela lista. Falhou, a resposta fica sem ela. **Nunca visto em número
+  de verdade**: se a lista traz `JPEGThumbnail`, e se `replyid` cita o status;
+- **as de antes** são completadas pelo script, a partir de `eventos_recebidos`;
+- **sem o 104**, saem só os dois campos novos, e a citação entra como antes.
+
+Prova: seção 189.
+
 ## A espera do cliente — a coluna que o gatilho mantém
 
 Pedido de 25/09: as atendentes do SAC trabalham de baixo para cima numa lista
@@ -9379,7 +9405,7 @@ no CLAUDE.md dele); `enviado_por` continua com o nome do perfil. O script
 preenche as antigas pelos eventos guardados e, no resto, pelo nome do perfil
 quando só um do grupo o tem. Sem o 105, `salvarMensagem` grava sem o número e
 sem perder a citação. O resgate do histórico (`mapearMensagemHistorico`) não o
-grava: ali o painel casa pelo perfil. Prova: seção 189.
+grava: ali o painel casa pelo perfil. Prova: seção 190.
 
 ## A foto de cada número (script 102, 31/12)
 
