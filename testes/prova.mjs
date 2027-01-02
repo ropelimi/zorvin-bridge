@@ -36761,5 +36761,133 @@ console.log("\n188. O status visto vale no Zorvin e no WhatsApp");
   }
 }
 
+// ============================================================
+// 189. A RESPOSTA A UM STATUS (02/01)
+//    Pedido do Rodrigo: a resposta a um status aparece na conversa como no
+//    WhatsApp. O que se guarda: a marca e a miniatura entram com a mensagem; a
+//    citação comum não ganha nenhuma das duas; a resposta que nós damos busca a
+//    miniatura sem segurar o envio; sem o 104, a citação continua entrando; e o
+//    script completa as de antes, e só elas.
+//    O formato foi medido em cinco respostas de verdade; os dados são inventados.
+// ============================================================
+console.log("\n189. A resposta a um status");
+{
+  const MINI = "/9j/" + "QUJD".repeat(40), MINI_URL = `data:image/jpeg;base64,${MINI}`;
+  const NUMERO = "5571900000001";
+  const ate = async (fn, ms = 6000) => { for (let i = 0; i < ms; i += 50) { if (await fn()) return true; await espera(50); } return false; };
+  const evento = (texto, citada, { remoto = "status@broadcast", ...extra } = {}) => ({
+    EventType: "messages", owner: TELEFONE.numero, chat: { phone: NUMERO, wa_name: "Contato Um" },
+    message: { messageid: `R-${texto}`, text: texto, type: "text", owner: TELEFONE.numero, chatid: `${NUMERO}@s.whatsapp.net`, fromMe: false, quoted: `C-${texto}`,
+      sender: "111000111@lid", sender_lid: "111000111@lid", sender_pn: `${NUMERO}@s.whatsapp.net`, senderName: "Contato Um",
+      content: { text: texto, contextInfo: { stanzaID: `C-${texto}`, participant: "222000222@lid", ...(remoto ? { remoteJID: remoto } : {}), quotedType: 0, quotedMessage: citada } },
+      messageType: "ExtendedTextMessage", wasSentByApi: false, messageTimestamp: Date.now(), ...extra } });
+  const mandar = (t, e) => fetch(`http://127.0.0.1:${t.porta}/webhook`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(e) });
+  const cena = () => ({ contatos: [{ id: 1, numero: NUMERO, nome: "Contato Um" }],
+    conversas: [{ id: 1, advogado_id: TELEFONE.id, contato_id: 1, nao_lidas: 0, ultima_atividade: new Date().toISOString() }] });
+  const EVENTOS = [
+    evento("video", { videoMessage: { caption: "", seconds: 8, JPEGThumbnail: MINI } }),
+    evento("foto", { imageMessage: { caption: "Loja nova", JPEGThumbnail: MINI } }),
+    evento("texto", { extendedTextMessage: { text: "Abrimos no sábado", backgroundArgb: 4280979414 } }),
+    evento("comum", { imageMessage: { caption: "", JPEGThumbnail: MINI } }, { remoto: null }),
+    evento("enorme", { imageMessage: { JPEGThumbnail: "/9j/" + "A".repeat(70000) } }),
+    evento("estranha", { imageMessage: { JPEGThumbnail: 'x" onerror="alert(1)' } }),
+    evento("do-celular", { imageMessage: { JPEGThumbnail: MINI } }, { fromMe: true, sender: "222999@lid", sender_lid: "222999@lid" }),
+  ];
+  let t = await subirTudo({}, { tabelas: cena() });
+  try {
+    for (const e of EVENTOS) await mandar(t, e);
+    const de = (x) => t.sb.dados.mensagens.find((m) => m.texto === x) || {};
+    ok("189a as respostas entram", await ate(() => t.sb.dados.mensagens.length === EVENTOS.length), String(t.sb.dados.mensagens.length));
+    ok("189b status de vídeo: a marca, a miniatura, e é nosso", de("video").resposta_status === true && de("video").resposta_miniatura === MINI_URL && de("video").resposta_autor === "advogado" && de("video").resposta_previa === "🎥 Vídeo", JSON.stringify(de("video")));
+    ok("189c status de foto: a legenda e a miniatura", de("foto").resposta_status === true && de("foto").resposta_miniatura === MINI_URL && de("foto").resposta_previa === "Loja nova", JSON.stringify(de("foto")));
+    ok("189d status de texto: a marca e o texto, sem miniatura", de("texto").resposta_status === true && !de("texto").resposta_miniatura && de("texto").resposta_previa === "Abrimos no sábado", JSON.stringify(de("texto")));
+    ok("189e a citação comum não muda", !("resposta_status" in de("comum")) && !("resposta_miniatura" in de("comum")) && de("comum").resposta_previa === "📷 Foto", JSON.stringify(de("comum")));
+    ok("189f a miniatura grande demais e a que não é imagem ficam de fora, e a marca entra", ["enorme", "estranha"].every((x) => de(x).resposta_status === true && !de(x).resposta_miniatura), JSON.stringify([de("enorme"), de("estranha")]).slice(0, 300));
+    ok("189g respondido pelo celular ao status do contato: é dele", de("do-celular").resposta_status === true && de("do-celular").resposta_autor === "contato" && de("do-celular").resposta_miniatura === MINI_URL, JSON.stringify(de("do-celular")));
+  } finally { await t.parar(); }
+
+  t = await subirTudo({}, { tabelas: cena(), semColunas: { "POST mensagens": ["resposta_status", "resposta_miniatura"] } });
+  try {
+    await mandar(t, EVENTOS[0]);
+    await ate(() => t.sb.dados.mensagens.length === 1);
+    const m = t.sb.dados.mensagens[0] || {};
+    ok("189h sem o script 104, a citação entra como antes", m.resposta_previa === "🎥 Vídeo" && m.responder_id_uazapi === "C-video" && !("resposta_status" in m), JSON.stringify(m));
+  } finally { await t.parar(); }
+
+  // ---- a resposta que nós damos ----
+  const pedidos = []; let porId = true, findCai = false;
+  const historico = [{ messageid: "ST1", id: `${TELEFONE.numero}:ST1`, chatid: "status@broadcast", fromMe: false, messageType: "ImageMessage", content: { caption: "", JPEGThumbnail: MINI } },
+                     { messageid: "OUTRO", chatid: "status@broadcast", fromMe: false, messageType: "ImageMessage", content: { JPEGThumbnail: "/9j/OUTRA" } }];
+  const uaz = http.createServer(async (req, res) => {
+    let corpo = ""; for await (const p of req) corpo += p;
+    let json = null; try { json = JSON.parse(corpo); } catch (_) { /* nulo */ }
+    pedidos.push({ caminho: req.url, corpo: json });
+    const responder = (st, o) => { res.writeHead(st, { "Content-Type": "application/json" }); res.end(JSON.stringify(o)); };
+    if (req.url === "/message/find") return findCai ? responder(500, { error: "x" }) : responder(200, { messages: json.id ? (porId ? historico.slice(0, 1) : []) : historico });
+    if (req.url === "/send/text") return responder(200, { messageid: `ENV-${json.text}` });
+    responder(200, {});
+  });
+  await new Promise((r) => uaz.listen(0, "127.0.0.1", r));
+  const linha = { ...TELEFONE, token: "tok-resposta", servidor: `http://127.0.0.1:${uaz.address().port}`, ativo: true };
+  const item = (texto, extra = {}) => ({ id: `f-${texto}`, conversa_id: 1, texto, tipo: "texto", status: "pendente", tentativas: 0, criado_em: new Date().toISOString(),
+    responder_id_uazapi: "ST1", resposta_previa: "📷 Foto", resposta_autor: "contato", resposta_status: true, ...extra });
+  const buscas = () => pedidos.filter((p) => p.caminho === "/message/find").map((p) => (p.corpo.id ? "id" : "lista")).join();
+  try {
+    for (const [nome, prepara, itens, buscou, mini] of [
+      ["189i pelo id, sem ler a lista", () => { porId = true; findCai = false; }, [item("um")], "id", MINI_URL],
+      ["189j sem achar pelo id, pela lista", () => { porId = false; }, [item("dois")], "id,lista", MINI_URL],
+      ["189k a Uazapi falhando, a resposta sai e fica sem a miniatura", () => { findCai = true; }, [item("tres")], "id,lista", undefined],
+      ["189l a citação comum não pergunta nada", () => { findCai = false; porId = true; }, [item("quatro", { resposta_status: null })], "", undefined],
+    ]) {
+      prepara(); pedidos.length = 0;
+      t = await subirTudo({}, { tabelas: { ...cena(), advogados: [linha], fila_envio: itens } });
+      try {
+        const gravada = () => t.sb.dados.mensagens.find((m) => m.texto === itens[0].texto) || {};
+        await ate(() => gravada().id_uazapi && buscas() === buscou && gravada().resposta_miniatura === mini, 9000);
+        await espera(300);
+        const g = gravada(), env = pedidos.filter((p) => p.caminho === "/send/text");
+        ok(nome, env.length === 1 && env[0].corpo.replyid === "ST1" && buscas() === buscou && g.resposta_miniatura === mini && Boolean(g.resposta_status) === Boolean(itens[0].resposta_status) && g.resposta_previa === "📷 Foto",
+           JSON.stringify([env.map((e) => e.corpo), buscas(), g]).slice(0, 500));
+      } finally { await t.parar(); }
+    }
+  } finally { uaz.close(); }
+
+  // ---- o script, num Postgres de verdade ----
+  const BANCO_BASE = String(process.env.PROVA_DATABASE_URL || "").trim();
+  if (!BANCO_BASE && process.env.CI) {
+    ok("há um Postgres para provar o 104 (obrigatório na integração contínua)", false, "PROVA_DATABASE_URL não foi definida");
+  } else if (!BANCO_BASE) {
+    console.log("  (189m pulada: sem PROVA_DATABASE_URL. Na integração contínua isto seria FALHA.)");
+  } else {
+    const pg = await import("pg"); const fs = await import("node:fs");
+    const S104 = fs.readFileSync(new URL("../sql/automaticos/104-a-resposta-a-um-status.sql", import.meta.url), "utf8");
+    const raiz = new pg.Client({ connectionString: BANCO_BASE, ssl: false }); await raiz.connect();
+    const nome = `prova_${crypto.randomBytes(5).toString("hex")}`; let c = null;
+    try {
+      await raiz.query(`create database ${nome}`);
+      const u = new URL(BANCO_BASE); u.pathname = `/${nome}`; u.searchParams.set("sslmode", "disable");
+      c = new pg.Client({ connectionString: u.toString(), ssl: false }); await c.connect();
+      const rodar = async () => { const x = await c.query(S104); return Object.fromEntries((Array.isArray(x) ? x[x.length - 1] : x).rows.map((l) => [l.item, l.resposta])); };
+      ok("189m num banco limpo, não faz nada", (await rodar())["sem as tabelas do Zorvin"] === "nada a fazer aqui");
+      await c.query(`create table mensagens (id serial primary key, conversa_id int, texto text, id_uazapi text, responder_id_uazapi text, resposta_previa text);
+        create table fila_envio (id serial primary key, texto text); create table eventos_recebidos (id serial primary key, corpo jsonb)`);
+      for (const e of EVENTOS) {
+        await c.query("insert into eventos_recebidos (corpo) values ($1)", [JSON.stringify(e)]);
+        await c.query("insert into mensagens (conversa_id, texto, id_uazapi, responder_id_uazapi, resposta_previa) values (1, $1, $2, $3, 'como estava')", [e.message.text, e.message.messageid, e.message.quoted]);
+      }
+      await c.query("insert into eventos_recebidos (corpo) values ($1), ('{}'), ('{\"message\":{\"content\":\"solto\"}}')", [JSON.stringify(EVENTOS[0])]);
+      const conf = await rodar();
+      const linhas = Object.fromEntries((await c.query("select * from mensagens")).rows.map((l) => [l.texto, l]));
+      ok("189n completa as de antes, com a miniatura", conf["as três colunas existem"] === "sim" && conf["completadas agora"] === "6" && linhas.video.resposta_status === true && linhas.video.resposta_miniatura === MINI_URL && linhas.foto.resposta_miniatura === MINI_URL && linhas.texto.resposta_status === true && linhas.texto.resposta_miniatura === null, JSON.stringify(conf));
+      ok("…sem tocar na citação comum nem na prévia, e sem a miniatura que não presta", linhas.comum.resposta_status === null && linhas.comum.resposta_miniatura === null && linhas.enorme.resposta_miniatura === null && linhas.estranha.resposta_miniatura === null && Object.values(linhas).every((l) => l.resposta_previa === "como estava"), JSON.stringify(linhas.comum));
+      ok("189o rodar de novo não muda nada", (await rodar())["completadas agora"] === "0");
+    } finally {
+      if (c) await c.end().catch(() => {});
+      await raiz.query(`drop database if exists ${nome} with (force)`).catch(() => {});
+      await raiz.end();
+    }
+  }
+}
+
 console.log(`\n${feitas - falhas}/${feitas} conferências passaram`);
 process.exit(falhas ? 1 : 0);

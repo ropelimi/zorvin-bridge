@@ -4304,7 +4304,7 @@ const CHAVE_DA_MENSAGEM = 'conversa_id,id_uazapi';
 
 async function salvarMensagem(base, extras) {
   const temExtras = extras && Object.keys(extras).length > 0;
-  const payload = temExtras ? { ...base, ...extras } : base;
+  let payload = temExtras ? { ...base, ...extras } : base;
   // O `.select('id')` existe para saber SE GRAVOU. Com `ignoreDuplicates`, a
   // chave repetida não dá erro nem grava: sem pedir as linhas de volta, os dois
   // desfechos são indistinguíveis — e um deles é uma mensagem sumindo.
@@ -4312,6 +4312,16 @@ async function salvarMensagem(base, extras) {
     .from('mensagens')
     .upsert(payload, { onConflict: CHAVE_DA_MENSAGEM, ignoreDuplicates: true })
     .select('id');
+  // SEM O 104 (ou enquanto ele não passa): sai só o que é do status. A citação,
+  // a duração e o resto continuam.
+  if (error && temExtras && extras.resposta_status && /resposta_(status|miniatura)/i.test(error.message || '')) {
+    payload = { ...payload };
+    delete payload.resposta_status; delete payload.resposta_miniatura;
+    ({ data, error } = await supabase
+      .from('mensagens')
+      .upsert(payload, { onConflict: CHAVE_DA_MENSAGEM, ignoreDuplicates: true })
+      .select('id'));
+  }
   if (error && temExtras) {
     // Provável coluna inexistente: grava sem os campos de citação.
     console.log('Regravando mensagem sem campos de citação:', error.message);
@@ -4481,6 +4491,30 @@ function textoDaCitada(citada) {
     || null;
 }
 
+// ------------------------------------------------------------
+//  A RESPOSTA A UM STATUS (02/01) — "precisa aparecer igual aparece no
+//  WhatsApp": "Você • Status", com a miniatura.
+//
+//  MEDIDO em cinco respostas da Ropelimi: quem diz que a citada é um status é
+//  `contextInfo.remoteJID` ("status@broadcast"), e a miniatura vem DENTRO do
+//  aviso, em `quotedMessage.videoMessage.JPEGThumbnail` (2 a 10 mil letras).
+//  A ponte jogava as duas fora.
+//
+//  A MINIATURA FICA NA LINHA DA MENSAGEM, e não num endereço: o status sai do
+//  ar em 24 horas, e o endereço do arquivo, em dois dias.
+// ------------------------------------------------------------
+const MINIATURA_MAXIMA = 60000;
+function miniaturaDe(no) {
+  const crua = ehObjeto(no) && (no.JPEGThumbnail || no.jpegThumbnail);
+  return typeof crua === 'string' && crua.length <= MINIATURA_MAXIMA && /^\/9j\/[A-Za-z0-9+/=]+$/.test(crua)
+    ? `data:image/jpeg;base64,${crua}` : null;
+}
+function citacaoDeStatus(ctx, citada) {
+  if (!ctx || String(ctx.remoteJID || ctx.remoteJid || '').toLowerCase() !== STATUS_CHAT) return {};
+  const mini = citada ? miniaturaDe(citada.imageMessage) || miniaturaDe(citada.videoMessage) : null;
+  return { resposta_status: true, ...(mini ? { resposta_miniatura: mini } : {}) };
+}
+
 function extrairResposta(m) {
   if (!m) return null;
   // SÓ OBJETOS. `m.quoted` fica de fora desta lista de propósito: neste
@@ -4553,6 +4587,7 @@ function extrairResposta(m) {
     responder_id_uazapi: idCitada || null,
     resposta_previa: texto ? String(texto).slice(0, 120) : null,
     resposta_autor: autor,
+    ...citacaoDeStatus(ctx, citada),
   };
 }
 
@@ -5132,6 +5167,7 @@ async function gravarEnviadaNoHistorico(item, idUazapi, quando = null) {
     extras.responder_id_uazapi = item.responder_id_uazapi;
     extras.resposta_previa = item.resposta_previa || null;
     extras.resposta_autor = item.resposta_autor || null;
+    if (item.resposta_status) extras.resposta_status = true;
   }
   // O RESULTADO DESTA GRAVAÇÃO NÃO PODE SER JOGADO FORA.
   //
@@ -5149,8 +5185,37 @@ async function gravarEnviadaNoHistorico(item, idUazapi, quando = null) {
     await supabase.from('fila_envio')
       .update({ erro_detalhe: `enviada ao WhatsApp, mas não gravada no histórico: ${erroHist.message}` })
       .eq('id', item.id);
+  } else if (item.resposta_status) {
+    // DEPOIS de gravada, e sem esperar: a miniatura é enfeite, a mensagem não.
+    completarMiniaturaDoStatus(item, idUazapi)
+      .catch((e) => console.log('Resposta a status: fiquei sem a miniatura —', (e && e.message) || e));
   }
   return erroHist;
+}
+
+/** A RESPOSTA QUE NÓS DEMOS a um status (02/01). O painel não tem a miniatura:
+ *  quem tem é a Uazapi, na própria mensagem do status. Primeiro pelo id, que é
+ *  uma linha; não achando, pela lista de sempre. */
+async function completarMiniaturaDoStatus(item, idUazapi) {
+  if (!idUazapi || !item.responder_id_uazapi) return;
+  const { data: conv } = await supabase.from('conversas').select('advogado_id').eq('id', item.conversa_id).maybeSingle();
+  if (!conv) return;
+  const { data: linha } = await supabase.from('advogados').select('id, nome, numero, token, servidor').eq('id', conv.advogado_id).maybeSingle();
+  if (!linha || !linha.token || !linha.servidor) return;
+  const alvo = item.responder_id_uazapi;
+  let mini = null;
+  for (const pedido of [{ id: `${String(linha.numero || '').replace(/\D/g, '')}:${alvo}`, limit: 1 },
+                        { chatid: STATUS_CHAT, limit: STATUS_MAXIMO, offset: 0 }]) {
+    const r = await pedirStatusAUazapi(linha, '/message/find', pedido);
+    const d = r.dados || {};
+    const lista = Array.isArray(d) ? d : (d.messages || d.data || d.results || []);
+    const achada = lista.find((m) => m && String(m.messageid || String(m.id || '').split(':').pop()) === alvo);
+    if (achada) { mini = miniaturaDe(achada.content); break; }
+  }
+  if (!mini) return;   // status de texto, ou a Uazapi não o tem mais
+  const { error } = await supabase.from('mensagens').update({ resposta_miniatura: mini })
+    .eq('conversa_id', item.conversa_id).eq('id_uazapi', idUazapi);
+  if (error) console.log('Resposta a status: o banco recusou a miniatura —', error.message);
 }
 
 // ============================================================
